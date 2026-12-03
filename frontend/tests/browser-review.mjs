@@ -199,6 +199,9 @@ try {
       assert.doesNotMatch(await text(), /little more room|Separate video window/, 'no taglines or scene captions');
       await screenshot(`panel-${status}-${theme}`);
     }
+    await open(`state=mirroring&backend=native&theme=${theme}&name=Studio%20PC&pin=1`);
+    await check(`website-screenshot-${theme}`);
+    await screenshot(`website-${theme}`);
     await open(`onboarding=1&theme=${theme}&pin=1`);
     await check(`intro-${theme}`);
     assert.equal(await evaluate("document.querySelector('.app-window').dataset.view"), 'intro');

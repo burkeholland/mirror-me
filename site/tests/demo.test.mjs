@@ -91,7 +91,7 @@ test('static app screenshots match the current frontend sources', async () => {
     const image = await readFile(new URL(path, assetsRoot));
     assert.equal(createHash('sha256').update(image).digest('hex'), hash, `Screenshot changed: ${path}`);
     assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-    assert.equal(image.readUInt32BE(16), 1040);
-    assert.equal(image.readUInt32BE(20), 760);
+    assert.equal(image.readUInt32BE(16), 380);
+    assert.equal(image.readUInt32BE(20), 520);
   }
 });
