@@ -55,6 +55,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Website browser tests failed.' }
       - name: Sender tests
         run: node --test .\sender\tests\worker.test.mjs
+      - name: Sender capture and encoder regressions (no hardware required)
+        run: dotnet test .\build\native-sender\vendor\tests\WinPlay.Capture.Tests -c Release
       - name: App launch and quit from the build folder
         run: .\scripts\test-app-lifecycle.ps1 -Executable build\bin\MirrorMe.exe -TestDirectory "$env:RUNNER_TEMP\lifecycle" -Cycles 2
 
