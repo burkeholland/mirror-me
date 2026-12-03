@@ -71,7 +71,11 @@ This checks compilation, **not** Windows capture or physical Apple TV playback.
 After building, `node --test sender/tests/worker.test.mjs` checks the actual helper
 process's command parsing, cancellation and six-second discovery. Those checks
 send local mDNS queries but never start desktop capture. On Linux they run the
-managed assembly against the installed .NET runtime. Portable Go lifecycle
+managed assembly against the installed .NET runtime. On Windows, run
+`dotnet test .\build\native-sender\vendor\tests\WinPlay.Capture.Tests` for the
+physical frame-size and stream-change regressions. These tests use an in-memory
+Media Foundation sample; they do not capture the desktop, open an encoder or
+contact a receiver. Portable Go lifecycle
 checks can be run with
 `go test -race sender.go engine_output.go sender_test.go sender_portable_test.go`.
 
@@ -103,8 +107,19 @@ before BGRA-to-NV12 conversion and scaling, so the cursor and desktop stay align
 pixel-composition code without requiring a Windows GPU.
 
 The helper writes capture/encoder diagnostics (sizes, encoder name, renegotiation,
-recoverable encoder errors) to stderr, never stdout. The host currently discards
-stderr; run the helper directly to see them.
+recoverable encoder errors) to stderr, never stdout. The app discards stderr;
+`verbose.jsonl` does not contain these messages. To collect them for a separate
+hardware check, stop the UI share first. From `build\bin` in PowerShell:
+
+1. Run `.\sender\MirrorMe.Sender.exe` and enter `{"protocol":1,"commandName":"discover"}`.
+   Wait for `ready` and copy the complete JSON object for your Apple TV from `targets`.
+2. Run `.\sender\MirrorMe.Sender.exe 2> .\sender-diagnostics.txt`. Enter
+   `{"protocol":1,"commandName":"start","target":TARGET}` with `TARGET` replaced by
+   that object (not a quoted string). This starts sharing your primary display.
+3. If prompted, enter `{"protocol":1,"commandName":"pin","pin":"1234"}` with the
+   code from the TV. To end the check, enter `{"protocol":1,"commandName":"stop"}`.
+   Keep stdin open until then; EOF stops the helper. Only the diagnostic text
+   goes to the file, not your PIN or the discovery results.
 
 The UI reports streaming only after a video packet is written, not after a
 successful handshake. This does not claim that the TV has displayed the frame.

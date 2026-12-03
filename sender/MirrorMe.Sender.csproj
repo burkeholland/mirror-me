@@ -14,6 +14,9 @@
     <WinPlaySource>$(MSBuildThisFileDirectory)..\build\native-sender\vendor</WinPlaySource>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Single-file publish adds this package implicitly at an SDK-specific
+         version. Keep its explicit version in sync with packages.lock.json. -->
+    <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="8.0.32" PrivateAssets="all" />
     <ProjectReference Include="$(WinPlaySource)\src\WinPlay.Core\WinPlay.Core.csproj" />
     <ProjectReference Include="$(WinPlaySource)\src\WinPlay.Capture\WinPlay.Capture.csproj" />
   </ItemGroup>
