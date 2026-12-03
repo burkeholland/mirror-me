@@ -28,13 +28,37 @@ struct Image {
 };
 using ImagePtr = std::shared_ptr<const Image>;
 
-inline std::wstring timestampName() {
+inline std::wstring timestampName(const SYSTEMTIME &time) {
+    wchar_t text[48];
+    swprintf(text, 48, L"MirrorMe-%04d%02d%02d-%02d%02d%02d-%03d", time.wYear, time.wMonth, time.wDay,
+        time.wHour, time.wMinute, time.wSecond, time.wMilliseconds);
+    return text;
+}
+
+// Atomically claims a new capture file so rapid captures never overwrite each other.
+// The empty placeholder is replaced by the capture, or removed if the capture fails.
+inline bool reserveCaptureFile(const std::wstring &folder, const wchar_t *extension,
+    const SYSTEMTIME &time, std::wstring &path) {
+    const std::wstring base = folder + L"\\" + timestampName(time);
+    for (unsigned attempt = 1; attempt <= 1000; ++attempt) {
+        const std::wstring candidate = base + (attempt > 1 ? L"-" + std::to_wstring(attempt) : L"") + extension;
+        HANDLE file = CreateFileW(candidate.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            CloseHandle(file);
+            path = candidate;
+            return true;
+        }
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return false;
+    }
+    return false;
+}
+
+inline bool reserveCaptureFile(const std::wstring &folder, const wchar_t *extension, std::wstring &path) {
     SYSTEMTIME now{};
     GetLocalTime(&now);
-    wchar_t text[48];
-    swprintf(text, 48, L"MirrorMe-%04d%02d%02d-%02d%02d%02d", now.wYear, now.wMonth, now.wDay,
-        now.wHour, now.wMinute, now.wSecond);
-    return text;
+    return reserveCaptureFile(folder, extension, now, path);
 }
 
 // Returns <Pictures|Videos>\MirrorMe, creating it when needed.
@@ -94,17 +118,18 @@ inline bool savePng(const std::wstring &path, const Image &image, std::string &e
     return ok;
 }
 
-inline bool copyToClipboard(HWND owner, const Image &image) {
+// Packs top-down BGRA pixels as a bottom-up CF_DIB, the most widely pasted bitmap format.
+inline HGLOBAL makeDib(const Image &image) {
     const size_t rowBytes = size_t(image.width) * 4;
     const size_t total = sizeof(BITMAPINFOHEADER) + rowBytes * image.height;
     HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, total);
-    if (!memory) return false;
+    if (!memory) return nullptr;
     auto *header = static_cast<BITMAPINFOHEADER *>(GlobalLock(memory));
-    if (!header) { GlobalFree(memory); return false; }
+    if (!header) { GlobalFree(memory); return nullptr; }
     *header = {};
     header->biSize = sizeof(BITMAPINFOHEADER);
     header->biWidth = LONG(image.width);
-    header->biHeight = LONG(image.height); // bottom-up for the widest compatibility
+    header->biHeight = LONG(image.height);
     header->biPlanes = 1;
     header->biBitCount = 32;
     header->biCompression = BI_RGB;
@@ -112,12 +137,34 @@ inline bool copyToClipboard(HWND owner, const Image &image) {
     for (unsigned y = 0; y < image.height; ++y)
         std::memcpy(rows + size_t(y) * rowBytes, image.pixels.data() + size_t(image.height - 1 - y) * rowBytes, rowBytes);
     GlobalUnlock(memory);
-    if (!OpenClipboard(owner)) { GlobalFree(memory); return false; }
-    EmptyClipboard();
-    const bool ok = SetClipboardData(CF_DIB, memory) != nullptr;
+    return memory;
+}
+
+inline bool copyToClipboard(HWND owner, const Image &image) {
+    HGLOBAL memory = makeDib(image);
+    if (!memory) return false;
+    // Another app can hold the clipboard for a moment; retry briefly before giving up.
+    bool opened = OpenClipboard(owner) != FALSE;
+    for (int attempt = 1; !opened && attempt < 5; ++attempt) {
+        Sleep(10);
+        opened = OpenClipboard(owner) != FALSE;
+    }
+    if (!opened) { GlobalFree(memory); return false; }
+    const bool ok = EmptyClipboard() && SetClipboardData(CF_DIB, memory) != nullptr;
     CloseClipboard();
     if (!ok) GlobalFree(memory);
     return ok;
+}
+
+struct ScreenshotReport {
+    std::wstring status; // short toolbar text
+    std::string notice;  // full message for the app
+};
+
+inline ScreenshotReport screenshotReport(bool copied, const std::string &path) {
+    if (copied) return {L"Screenshot saved and copied", "Screenshot saved to " + path};
+    return {L"Saved, not copied",
+        "Screenshot saved to " + path + ", but it could not be copied to the clipboard."};
 }
 
 // H.264/MP4 recorder. Frames are queued from the UI thread and encoded on a worker

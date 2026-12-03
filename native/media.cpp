@@ -53,8 +53,12 @@ constexpr UINT showMessage = WM_APP + 33;
 constexpr UINT stopMessage = WM_APP + 34;
 constexpr UINT hideMessage = WM_APP + 35;
 constexpr UINT_PTR recordTimer = 1;
-constexpr int toolbarBaseHeight = 40;
-enum Button { ButtonView, ButtonSmooth, ButtonShot, ButtonRecord, ButtonCount };
+constexpr UINT_PTR statusTimer = 2;
+using mmview::ButtonView;
+using mmview::ButtonSmooth;
+using mmview::ButtonShot;
+using mmview::ButtonRecord;
+using mmview::ButtonCount;
 constexpr wchar_t windowClass[] = L"MirrorMe.NativeVideo.1";
 constexpr IID codecApiID = {0x901db4c7, 0x31ce, 0x41a2, {0x85, 0xdc, 0x8f, 0xa0, 0xbf, 0x41, 0xb8, 0xda}};
 
@@ -371,37 +375,25 @@ BOOL CALLBACK loadEmbeddedIcon(HMODULE module, LPCWSTR, LPWSTR name, LONG_PTR co
     return FALSE;
 }
 
-int toolbarHeight(HWND window) {
+int windowDpi(HWND window) {
     const UINT dpi = GetDpiForWindow(window);
-    return MulDiv(toolbarBaseHeight, dpi ? int(dpi) : 96, 96);
+    return dpi ? int(dpi) : 96;
 }
 
-void buttonRects(HWND window, RECT (&rects)[ButtonCount]) {
-    const UINT dpi = GetDpiForWindow(window) ? GetDpiForWindow(window) : 96;
-    auto px = [&](int value) { return MulDiv(value, int(dpi), 96); };
+int toolbarHeight(HWND window) { return mmview::toolbarHeight(windowDpi(window)); }
+
+mmview::Toolbar toolbarFor(HWND window) {
     auto *media = reinterpret_cast<mm_media *>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    const bool recording = media && media->recorder.recording();
     RECT client{};
     GetClientRect(window, &client);
-    const int top = px(6), bottom = toolbarHeight(window) - px(6);
-    int x = px(8);
-    for (int i = 0; i < ButtonCount; ++i) {
-        int width = px(0);
-        if (i == ButtonView) width = px(84);
-        if (i == ButtonSmooth) width = px(84);
-        if (i == ButtonShot) { x += px(8); width = px(32); }
-        if (i == ButtonRecord) width = recording ? px(76) : px(32);
-        rects[i] = {x, top, x + width, bottom};
-        x += width + px(4);
-    }
-    // Capture actions sit at the right edge when there is room.
-    const int right = client.right - px(8);
-    const int block = rects[ButtonRecord].right - rects[ButtonShot].left;
-    if (right - block > rects[ButtonSmooth].right + px(12)) {
-        const int shift = right - rects[ButtonRecord].right;
-        OffsetRect(&rects[ButtonShot], shift, 0);
-        OffsetRect(&rects[ButtonRecord], shift, 0);
-    }
+    return mmview::toolbarLayout(windowDpi(window), int(client.right), media && media->recorder.recording());
+}
+
+RECT toRect(const mmview::Rect &rect) { return {rect.left, rect.top, rect.right, rect.bottom}; }
+
+void buttonRects(HWND window, RECT (&rects)[ButtonCount]) {
+    const auto toolbar = toolbarFor(window);
+    for (int i = 0; i < ButtonCount; ++i) rects[i] = toRect(toolbar.buttons[i]);
 }
 
 void updateTooltips(mm_media *media, HWND window) {
@@ -430,14 +422,7 @@ void updateTooltips(mm_media *media, HWND window) {
     }
 }
 
-int hitButton(HWND window, int x, int y) {
-    RECT rects[ButtonCount];
-    buttonRects(window, rects);
-    const POINT point{x, y};
-    for (int i = 0; i < ButtonCount; ++i)
-        if (PtInRect(&rects[i], point)) return i;
-    return -1;
-}
+int hitButton(HWND window, int x, int y) { return mmview::toolbarHit(toolbarFor(window), x, y); }
 
 void chooseViewMode(mm_media *media, HWND window) {
     static const int commandFirst = 100;
@@ -492,9 +477,11 @@ void drawGlyph(HDC target, HFONT font, wchar_t glyph, RECT rect, COLORREF color)
     SelectObject(target, previous);
 }
 
-void setStatus(mm_media *media, HWND window, const std::wstring &text, uint64_t seconds = 4) {
+void setStatus(mm_media *media, HWND window, const std::wstring &text, UINT milliseconds = 4000) {
     media->status = text;
-    media->statusUntil = clockNs() + seconds * 1000000000ULL;
+    media->statusUntil = clockNs() + uint64_t(milliseconds) * millisecond;
+    // A still phone screen sends no frames, so a timer must repaint when the text expires.
+    SetTimer(window, statusTimer, milliseconds, nullptr);
     InvalidateRect(window, nullptr, FALSE);
 }
 
@@ -531,10 +518,10 @@ void stopRecording(mm_media *media, HWND window, const std::wstring &reason = L"
     std::string error;
     const bool ok = media->recorder.stop(error);
     if (ok) {
-        setStatus(media, window, reason.empty() ? L"Saved recording" : reason, 6);
+        setStatus(media, window, reason.empty() ? L"Saved recording" : reason, 6000);
         notice(media, "Recording saved to " + narrow(file));
     } else {
-        setStatus(media, window, L"Recording failed", 6);
+        setStatus(media, window, L"Recording failed", 6000);
         captureFailed(media, error);
     }
     updateTooltips(media, window);
@@ -562,15 +549,20 @@ void takeScreenshot(mm_media *media, HWND window) {
         captureFailed(media, "MirrorMe could not open the Pictures folder for screenshots.");
         return;
     }
-    const std::wstring path = folder + L"\\" + mmcapture::timestampName() + L".png";
+    std::wstring path;
+    if (!mmcapture::reserveCaptureFile(folder, L".png", path)) {
+        setStatus(media, window, L"Screenshot failed");
+        captureFailed(media, "MirrorMe could not create a screenshot file in " + narrow(folder) + ".");
+        return;
+    }
     if (!mmcapture::savePng(path, image, error)) {
         setStatus(media, window, L"Screenshot failed");
         captureFailed(media, error);
         return;
     }
-    mmcapture::copyToClipboard(window, image);
-    setStatus(media, window, L"Screenshot saved and copied");
-    notice(media, "Screenshot saved to " + narrow(path));
+    const auto report = mmcapture::screenshotReport(mmcapture::copyToClipboard(window, image), narrow(path));
+    setStatus(media, window, report.status);
+    notice(media, report.notice);
 }
 
 void toggleRecording(mm_media *media, HWND window) {
@@ -584,13 +576,19 @@ void toggleRecording(mm_media *media, HWND window) {
         setStatus(media, window, L"No video to record");
         return;
     }
-    std::wstring folder;
+    std::wstring folder, path;
     std::string error;
-    if (!mmcapture::outputFolder(FOLDERID_Videos, media->config.videos_folder, folder) ||
-        !media->recorder.start(folder + L"\\" + mmcapture::timestampName() + L".mp4",
-            frame->width, frame->height, error)) {
+    if (!mmcapture::outputFolder(FOLDERID_Videos, media->config.videos_folder, folder)) {
+        error = "MirrorMe could not open the Videos folder for recordings.";
+    } else if (!mmcapture::reserveCaptureFile(folder, L".mp4", path)) {
+        error = "MirrorMe could not create a recording file in " + narrow(folder) + ".";
+    } else if (!media->recorder.start(path, frame->width, frame->height, error)) {
+        DeleteFileW(path.c_str());
+        if (error.empty()) error = "MirrorMe could not start the recording.";
+    }
+    if (!error.empty()) {
         setStatus(media, window, L"Cannot start recording");
-        captureFailed(media, error.empty() ? "MirrorMe could not open the Videos folder for recordings." : error);
+        captureFailed(media, error);
         return;
     }
     // The current frame starts the video even if the phone screen never changes.
@@ -606,11 +604,12 @@ void paintToolbar(mm_media *media, HWND window, HDC target, const RECT &client) 
     HBRUSH background = CreateSolidBrush(RGB(32, 32, 36));
     FillRect(target, &bar, background);
     DeleteObject(background);
+    const auto toolbar = toolbarFor(window);
     RECT rects[ButtonCount];
-    buttonRects(window, rects);
-    const UINT dpi = GetDpiForWindow(window) ? GetDpiForWindow(window) : 96;
-    auto px = [&](int value) { return MulDiv(value, int(dpi), 96); };
-    HFONT font = CreateFontW(-MulDiv(9, int(dpi), 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+    for (int i = 0; i < ButtonCount; ++i) rects[i] = toRect(toolbar.buttons[i]);
+    const int dpi = windowDpi(window);
+    auto px = [&](int value) { return mmview::scaled(value, dpi); };
+    HFONT font = CreateFontW(-MulDiv(9, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     HFONT icons = CreateFontW(-px(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, iconFontName());
@@ -664,7 +663,8 @@ void paintToolbar(mm_media *media, HWND window, HDC target, const RECT &client) 
     }
     if (!media->status.empty() && clockNs() < media->statusUntil) {
         SetTextColor(target, RGB(200, 200, 205));
-        RECT text{rects[ButtonSmooth].right + px(12), bar.top, rects[ButtonShot].left - px(8), bar.bottom};
+        RECT text = toRect(toolbar.status);
+        text.bottom = bar.bottom;
         if (text.right > text.left)
             DrawTextW(target, media->status.c_str(), int(media->status.size()), &text,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -804,7 +804,12 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         return 0;
     }
     case WM_TIMER:
-        if (wParam == recordTimer) InvalidateRect(window, nullptr, FALSE);
+        if (wParam == statusTimer) {
+            KillTimer(window, statusTimer);
+            media->status.clear();
+            media->statusUntil = 0;
+        }
+        if (wParam == recordTimer || wParam == statusTimer) InvalidateRect(window, nullptr, FALSE);
         return 0;
     case WM_KEYDOWN:
         if (GetKeyState(VK_CONTROL) < 0 && wParam == 'S') takeScreenshot(media, window);
@@ -814,6 +819,15 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         updateTooltips(media, window);
         InvalidateRect(window, nullptr, FALSE);
         return 0;
+    case WM_DPICHANGED: {
+        // Per-monitor DPI v2: use Windows' suggested bounds so the window and toolbar rescale together.
+        const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+        SetWindowPos(window, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
+            suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        updateTooltips(media, window);
+        InvalidateRect(window, nullptr, FALSE);
+        return 0;
+    }
     case clearMessage:
     case hideMessage:
         {

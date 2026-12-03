@@ -62,8 +62,11 @@ The old external-receiver preview remains retired.
   cover), **100%**, **150%**, and **200%**. The **Smooth** toggle blends pixels
   when resizing; turn it off for crisp nearest-neighbor scaling. Screenshot and
   recording buttons use icons, with tooltips and Ctrl+S / Ctrl+R shortcuts.
-  Screenshots save a native-resolution PNG and copy it to the clipboard;
-  recordings save a video-only H.264 MP4. Choose separate destinations in
+  Screenshots save a native-resolution PNG and copy it to the clipboard (the
+  toolbar says "Saved, not copied" if another app is holding the clipboard);
+  recordings save a video-only H.264 MP4. Each capture gets its own
+  millisecond-stamped file name, so rapid captures never overwrite each other.
+  Choose separate destinations in
   **Settings > App > Capture folders** (defaults: `Pictures\MirrorMe` and
   `Videos\MirrorMe`). Recording stops if the phone rotates or the session ends.
 - **A short, two-step welcome** — name this PC, then connect your iPhone.
