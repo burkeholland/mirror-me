@@ -1,10 +1,10 @@
 import './vendor/postrboard.css';
 import './style.css';
 import {
-  state, load, receiveEngineEvent, receiveSettingsUpdate, receiveLogWarning, navigate, tickConnection, syncWindowState,
-  receiveCastEvent,
+  state, load, receiveEngineEvent, receiveSettingsUpdate, receiveLogWarning, navigate, tickConnection,
+  receiveCastEvent, hideWindow,
 } from './state.js';
-import { renderApp, refreshToasts, refreshReceiverStatus, refreshWindowControls, refreshElapsed, refreshCastBanner } from './render.js';
+import { renderApp, refreshToasts, refreshReceiverStatus, refreshElapsed, refreshCastBanner, refreshFieldError, currentView } from './render.js';
 import { bindEvents, bindShortcuts } from './events.js';
 import { applyTheme } from './theme.js';
 import { EventsOn } from '../wailsjs/runtime/runtime';
@@ -15,8 +15,8 @@ const selectedTheme = () => (state.route === 'settings' ? state.draft?.theme : s
 export function render(options = {}) {
   if (options.transient) refreshToasts(app);
   else if (options.statusOnly) refreshReceiverStatus(app);
-  else if (options.windowOnly) refreshWindowControls(app);
   else if (options.castOnly) refreshCastBanner(app);
+  else if (options.fieldOnly) refreshFieldError(app);
   else {
     applyTheme(selectedTheme(), Boolean(state.settings));
     renderApp(app);
@@ -36,11 +36,18 @@ EventsOn('log-warning', message => receiveLogWarning(message, render));
 EventsOn('navigate', route => navigate(route, render));
 load(render);
 
-let resizeTimer;
-window.addEventListener('resize', () => {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => syncWindowState(render), 150);
+// The panel behaves like a tray flyout: clicking elsewhere puts it away.
+// Settings, casting, and the intro stay open until closed. Showing the window
+// can briefly bounce focus, so only a settled loss of focus hides it.
+let focusedAt = 0;
+window.addEventListener('focus', () => { focusedAt = Date.now(); });
+window.addEventListener('blur', () => {
+  if (!focusedAt || Date.now() - focusedAt < 500) return;
+  setTimeout(() => {
+    if (!document.hasFocus() && currentView() === 'panel' && !state.busy) hideWindow();
+  }, 150);
 });
+
 setInterval(() => {
   tickConnection(render);
   refreshElapsed(app);

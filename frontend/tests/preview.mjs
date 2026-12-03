@@ -14,12 +14,11 @@ let settings = {
 function receiverSnapshot(status) {
   return { ...snapshotFixture(status), backend: 'native' };
 }
-let snapshot = receiverSnapshot(params.get('state') || (settings.firstRun && params.get('step') !== '2' ? 'stopped' : 'advertising'));
+let snapshot = receiverSnapshot(params.get('state') || 'advertising');
 if (params.get('video') === '1') snapshot.videoReceived = true;
 const listeners = new Map();
 const calls = [];
 let command = 0;
-let maximised = false;
 let cast = castSnapshotFixture(params.get('cast') || 'ready');
 function setCast(status) {
   cast = castSnapshotFixture(status, cast.revision + 1);
@@ -96,20 +95,16 @@ window.runtime = {
     listeners.get(name).push(callback);
     return () => listeners.set(name, listeners.get(name).filter(item => item !== callback));
   },
-  WindowIsMaximised: async () => maximised,
-  WindowToggleMaximise: () => { maximised = !maximised; },
-  WindowMinimise: () => { calls.push(['minimise']); },
   WindowHide: () => { calls.push(['hide']); },
   WindowSetDarkTheme: () => { calls.push(['native-theme', 'dark']); },
   WindowSetLightTheme: () => { calls.push(['native-theme', 'light']); },
   WindowSetSystemDefaultTheme: () => { calls.push(['native-theme', 'system']); },
-  ClipboardSetText: async text => { calls.push(['clipboard', text]); return true; },
 };
 
 const { state } = await import('../src/state.js');
-state.route = ['home', 'cast', 'settings', 'about'].includes(params.get('route')) ? params.get('route') : 'home';
-state.settingsSection = ['connection', 'picture', 'app'].includes(params.get('section')) ? params.get('section') : 'connection';
-state.setupStep = params.get('step') === '2' ? 2 : 1;
+state.route = ['panel', 'cast', 'settings'].includes(params.get('route')) ? params.get('route') : 'panel';
+if (params.get('advanced') === '1') state.details.advanced = true;
+if (params.get('about') === '1') state.details.about = true;
 const { render } = await import('../src/main.js');
 window.__mirrorMePreview = { state, setStatus, setCast, render, calls, emit };
 if (params.get('slow') === '1') {

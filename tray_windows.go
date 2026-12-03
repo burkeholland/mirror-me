@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -30,7 +31,7 @@ type SystemTray struct {
 	ShowMirroredScreen func()
 	StopDesktopCast    func()
 	ShowSettings       func()
-	ShowAbout          func()
+	ShowCast           func()
 	Quit               func()
 
 	// MenuState supplies the current dynamic menu contents on demand
@@ -41,6 +42,7 @@ type SystemTray struct {
 // TrayMenuState is the small, engine-agnostic snapshot the tray needs to
 // render its context menu and tooltip.
 type TrayMenuState struct {
+	Header                    string
 	Tooltip                   string
 	MirroringLabel            string
 	ShowMirroredScreenEnabled bool
@@ -55,6 +57,8 @@ const (
 	trayWmLButtonUp   = 0x0202
 	trayWmRButtonUp   = 0x0205
 	trayWmContextMenu = 0x007B
+	// NIN_BALLOONUSERCLICK: the user clicked a MirrorMe notification.
+	trayBalloonClick = trayWmUser + 5
 
 	nimAdd    = 0x00000000
 	nimModify = 0x00000001
@@ -80,7 +84,7 @@ const (
 	cmdToggleMirror = 2
 	cmdShowScreen   = 3
 	cmdSettings     = 4
-	cmdAbout        = 5
+	cmdCast         = 5
 	cmdQuit         = 6
 	cmdStopDesktop  = 7
 )
@@ -103,6 +107,7 @@ var (
 	procAppendMenu       = user32.NewProc("AppendMenuW")
 	procTrackPopupMenu   = user32.NewProc("TrackPopupMenu")
 	procDestroyMenu      = user32.NewProc("DestroyMenu")
+	procSetMenuDefault   = user32.NewProc("SetMenuDefaultItem")
 
 	procExtractIconEx   = shell32.NewProc("ExtractIconExW")
 	procShellNotifyIcon = shell32.NewProc("Shell_NotifyIconW")
@@ -399,24 +404,15 @@ func (t *SystemTray) showMenu() {
 	}
 	defer procDestroyMenu.Call(menu)
 
-	appendTrayMenu(menu, mfString, cmdShowWindow, "Show MirrorMe")
-	appendTrayMenu(menu, mfSeparator, 0, "")
-	appendTrayMenu(menu, mfString, cmdToggleMirror, state.MirroringLabel)
-	screenFlags := uint32(mfString)
-	if !state.ShowMirroredScreenEnabled {
-		screenFlags |= mfDisabled | mfGrayed
+	for _, item := range trayMenuItems(state) {
+		if item.cmd == 0 {
+			appendTrayMenu(menu, mfSeparator, 0, "")
+		} else {
+			appendTrayMenu(menu, mfString, item.cmd, trayMenuText(item.label))
+		}
 	}
-	appendTrayMenu(menu, screenFlags, cmdShowScreen, "Show screen")
-	castFlags := uint32(mfString)
-	if !state.StopDesktopCastEnabled {
-		castFlags |= mfDisabled | mfGrayed
-	}
-	appendTrayMenu(menu, castFlags, cmdStopDesktop, "Stop sharing desktop")
-	appendTrayMenu(menu, mfSeparator, 0, "")
-	appendTrayMenu(menu, mfString, cmdSettings, "Settings...")
-	appendTrayMenu(menu, mfString, cmdAbout, "Help && about")
-	appendTrayMenu(menu, mfSeparator, 0, "")
-	appendTrayMenu(menu, mfString, cmdQuit, "Quit MirrorMe")
+	// The bold first line says where things stand and opens the panel.
+	procSetMenuDefault.Call(menu, cmdShowWindow, 0)
 
 	var pt trayPoint
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -456,8 +452,8 @@ func (t *SystemTray) handleCommand(command uint32) {
 		t.invoke(t.StopDesktopCast)
 	case cmdSettings:
 		t.invoke(t.ShowSettings)
-	case cmdAbout:
-		t.invoke(t.ShowAbout)
+	case cmdCast:
+		t.invoke(t.ShowCast)
 	case cmdQuit:
 		t.invoke(t.Quit)
 	}
@@ -478,7 +474,7 @@ func trayWindowProc(hwnd uintptr, msg uint32, wParam uintptr, lParam uintptr) ui
 		switch msg {
 		case trayWmIcon:
 			switch lParam {
-			case trayWmLButtonUp:
+			case trayWmLButtonUp, trayBalloonClick:
 				go tray.invoke(tray.Show)
 				return 0
 			case trayWmRButtonUp, trayWmContextMenu:
@@ -497,6 +493,36 @@ func trayWindowProc(hwnd uintptr, msg uint32, wParam uintptr, lParam uintptr) ui
 
 	ret, _, _ := procDefWindowProc.Call(hwnd, uintptr(msg), wParam, lParam)
 	return ret
+}
+
+type trayMenuItem struct {
+	cmd   uint32 // 0 is a separator
+	label string
+}
+
+// trayMenuItems lists the right-click menu: status first, then only the
+// actions that make sense right now.
+func trayMenuItems(state TrayMenuState) []trayMenuItem {
+	header := state.Header
+	if header == "" {
+		header = "Open MirrorMe"
+	}
+	items := []trayMenuItem{{cmdShowWindow, header}, {}}
+	if state.ShowMirroredScreenEnabled {
+		items = append(items, trayMenuItem{cmdShowScreen, "Show screen"})
+	}
+	items = append(items, trayMenuItem{cmdToggleMirror, state.MirroringLabel}, trayMenuItem{})
+	if state.StopDesktopCastEnabled {
+		items = append(items, trayMenuItem{cmdStopDesktop, "Stop casting"})
+	} else {
+		items = append(items, trayMenuItem{cmdCast, "Cast this PC to a TV…"})
+	}
+	return append(items, trayMenuItem{cmdSettings, "Settings…"}, trayMenuItem{cmdQuit, "Quit MirrorMe"})
+}
+
+// trayMenuText keeps a device name containing "&" from becoming a menu accelerator.
+func trayMenuText(label string) string {
+	return strings.ReplaceAll(label, "&", "&&")
 }
 
 func copyTrayUTF16(target []uint16, value string) {

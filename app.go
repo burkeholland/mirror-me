@@ -73,7 +73,8 @@ func (a *App) startup(ctx context.Context) {
 	a.engine = engine
 
 	a.tray = NewSystemTray()
-	a.tray.Show = a.ShowWindow
+	a.tray.Show = a.ShowPanel
+	a.tray.ShowCast = a.ShowCastPage
 	a.tray.ToggleMirroring = a.toggleMirroringFromTray
 	a.tray.ShowMirroredScreen = func() { a.ShowMirroredScreen() }
 	a.tray.StopDesktopCast = func() {
@@ -82,7 +83,6 @@ func (a *App) startup(ctx context.Context) {
 		}
 	}
 	a.tray.ShowSettings = a.ShowSettingsPage
-	a.tray.ShowAbout = a.ShowAboutPage
 	a.tray.Quit = a.Quit
 	a.tray.MenuState = a.trayMenuState
 	if err := a.tray.Start(); err != nil {
@@ -107,10 +107,10 @@ func (a *App) startup(ctx context.Context) {
 	wailsruntime.WindowSetAlwaysOnTop(ctx, config.AlwaysOnTop)
 	applyTheme(ctx, config.Theme)
 
-	if config.FirstRun && !a.startHidden {
-		wailsruntime.WindowShow(ctx)
-	} else if !a.startHidden && !config.StartMinimized {
-		wailsruntime.WindowShow(ctx)
+	// MirrorMe lives by the clock. Opening it from Start shows the panel
+	// there; a Windows sign-in launch stays quiet.
+	if !a.startHidden && (config.FirstRun || !config.StartMinimized) {
+		a.ShowPanel()
 	}
 
 	if shouldStartReceiverOnLaunch(config) && a.engine != nil {
@@ -124,8 +124,9 @@ func (a *App) startup(ctx context.Context) {
 	}
 }
 
+// Receiving starts on first run too, so the intro can say "it's ready now".
 func shouldStartReceiverOnLaunch(config Config) bool {
-	return config.AutoStartMirroring && !config.FirstRun
+	return config.AutoStartMirroring
 }
 
 // shutdown is a Wails OnShutdown hook.
@@ -407,21 +408,22 @@ func (a *App) ShowWindow() {
 	wailsruntime.WindowSetAlwaysOnTop(a.ctx, false)
 }
 
-// ShowSettingsPage shows the window and asks the frontend to navigate to
-// Settings.
-func (a *App) ShowSettingsPage() {
-	a.ShowWindow()
-	if a.ctx != nil {
-		wailsruntime.EventsEmit(a.ctx, "navigate", "settings")
-	}
-}
+// ShowPanel opens the small status window next to the tray icon.
+func (a *App) ShowPanel() { a.showRoute("panel") }
 
-// ShowAboutPage shows the window and asks the frontend to navigate to About.
-func (a *App) ShowAboutPage() {
-	a.ShowWindow()
-	if a.ctx != nil {
-		wailsruntime.EventsEmit(a.ctx, "navigate", "about")
+// ShowSettingsPage opens the window on Settings.
+func (a *App) ShowSettingsPage() { a.showRoute("settings") }
+
+// ShowCastPage opens the window on "Cast this PC".
+func (a *App) ShowCastPage() { a.showRoute("cast") }
+
+func (a *App) showRoute(route string) {
+	if a.ctx == nil {
+		return
 	}
+	positionNearTray(a.tray)
+	a.ShowWindow()
+	wailsruntime.EventsEmit(a.ctx, "navigate", route)
 }
 
 // Quit stops the engine and tray, then exits the application.
@@ -467,6 +469,7 @@ func (a *App) trayMenuState() TrayMenuState {
 		tooltip = "MirrorMe - desktop sharing active"
 	}
 	return TrayMenuState{
+		Header:                    trayHeaderFor(snap),
 		Tooltip:                   tooltip,
 		MirroringLabel:            label,
 		ShowMirroredScreenEnabled: snap.Status == StatusMirroring,
@@ -487,6 +490,29 @@ func applyTheme(ctx context.Context, theme string) {
 		wailsruntime.WindowSetLightTheme(ctx)
 	default:
 		wailsruntime.WindowSetSystemDefaultTheme(ctx)
+	}
+}
+
+// trayHeaderFor is the bold first line of the tray menu: where things stand.
+func trayHeaderFor(snap EngineSnapshot) string {
+	switch snap.Status {
+	case StatusMirroring:
+		if snap.DeviceName != "" {
+			return "Mirroring " + snap.DeviceName
+		}
+		return "Mirroring"
+	case StatusConnecting:
+		return "Connecting"
+	case StatusPaused:
+		return "Paused"
+	case StatusAdvertising:
+		return "Ready"
+	case StatusStarting:
+		return "Getting ready"
+	case StatusError:
+		return "Needs attention"
+	default:
+		return "Not receiving"
 	}
 }
 
@@ -524,8 +550,9 @@ func (a *App) handleEngineEvent(ev EngineEvent) {
 	if a.tray != nil {
 		a.tray.UpdateTooltip(a.trayMenuState().Tooltip)
 	}
+	// Errors don't pop the window over the user's work; the notification
+	// opens the panel when clicked.
 	if ev.Snapshot.Status == StatusError {
-		a.ShowWindow()
 		if a.tray != nil && ev.Activity != "" {
 			a.tray.Notify("MirrorMe", ev.Activity)
 		}
