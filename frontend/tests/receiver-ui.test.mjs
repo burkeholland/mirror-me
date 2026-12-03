@@ -16,7 +16,8 @@ const {
   state, load, receiveEngineEvent, receiveSettingsUpdate, startMirroring, stopMirroring,
   beginSetup, dismissFirstRun, saveDraft, regeneratePin, navigate, finishNavigation,
   tickConnection, hasDraftChanges, setDraftField, revertDraft,
-  copyDeviceName, openExternalURL, openDialog, showMirroredScreen, receiveLogWarning, openLogsFolder, CONNECTION_WAIT_MS,
+  copyDeviceName, openExternalURL, openDialog, showMirroredScreen, receiveLogWarning, openLogsFolder,
+  chooseCaptureFolder, resetCaptureFolder, CONNECTION_WAIT_MS,
 } = await vite.ssrLoadModule('/src/state.js');
 const { renderApp, refreshReceiverStatus } = await vite.ssrLoadModule('/src/render.js');
 const { bindEvents, bindShortcuts } = await vite.ssrLoadModule('/src/events.js');
@@ -80,6 +81,19 @@ test('title bar and About use the unchanged website brand mark', async () => {
     assert.ok(html.includes(`<div class="brand-mark" aria-hidden="true">${websiteMark}`));
     if (route === 'about') assert.ok(html.includes(`<div class="about-mark" aria-hidden="true">${websiteMark}`));
   }
+});
+
+test('About shows copyright and warranty information with version-specific source links', () => {
+  state.route = 'about';
+  state.version = '0.2.8';
+  const html = renderHTML();
+  assert.match(html, /Copyright &copy; 2026 Burke Holland/);
+  assert.match(html, /Provided as is, without warranty of any kind/);
+  assert.match(html, /The combined app is distributed under GNU GPL version 3 or later; redistribution and modification are allowed under that license/);
+  assert.match(html, /MirrorMe is not affiliated with or endorsed by Apple Inc\./);
+  assert.match(html, /href="https:\/\/www\.gnu\.org\/licenses\/gpl-3\.0\.txt"[^>]+id="about-license"/);
+  assert.match(html, /href="https:\/\/github\.com\/burkeholland\/mirror-me\/releases\/tag\/v0\.2\.8-preview\.1"[^>]+id="about-source"/);
+  assert.match(html, /id="about-source"[^>]+data-action="open-link"/);
 });
 
 test('startup and connection can both be cancelled', () => {
@@ -196,6 +210,22 @@ test('native picture settings describe the decoder that is actually used', () =>
   assert.match(html, /This preview uses software decoding/);
   assert.doesNotMatch(html, /data-field="hardwareDecode"/);
   assert.match(html, /data-field="h265"/);
+});
+
+test('capture folder settings show defaults and stage selected paths for saving', async () => {
+  state.route = 'settings';
+  state.settingsSection = 'app';
+  let html = renderHTML();
+  assert.match(html, /Default: Pictures\\MirrorMe/);
+  assert.match(html, /Default: Videos\\MirrorMe/);
+  window.go.main.App.ChooseScreenshotsFolder = async () => 'C:\\Captures\\Screenshots';
+  await chooseCaptureFolder('screenshotsFolder', noop);
+  assert.equal(state.draft.screenshotsFolder, 'C:\\Captures\\Screenshots');
+  assert.equal(hasDraftChanges(), true);
+  html = renderHTML();
+  assert.match(html, /C:\\Captures\\Screenshots/);
+  resetCaptureFolder('screenshotsFolder', noop);
+  assert.equal(state.draft.screenshotsFolder, '');
 });
 
 test('native receiver guidance has no runtime-download or service-install step', () => {
