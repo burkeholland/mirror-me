@@ -112,7 +112,7 @@ try {
     return response.result.value;
   };
   let navigation = 0;
-  const open = async (query, width = 1040, height = 760) => {
+  const open = async (query, width = 380, height = 520) => {
     errors.length = 0;
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     const params = new URLSearchParams(query);
@@ -122,9 +122,9 @@ try {
     await until(() => loadedDocuments.has(loaderId), 'load the new document');
     await until(() => evaluate(`location.href === ${JSON.stringify(url)} && Boolean(window.__mirrorMePreview && !window.__mirrorMePreview.state.loading)`), 'load preview');
     await evaluate('document.fonts.ready.then(() => true)');
-    const expectedStatus = params.get('state') || (params.get('onboarding') === '1' && params.get('step') !== '2' ? 'stopped' : 'advertising');
+    const expectedStatus = params.get('state') || 'advertising';
     assert.equal(await evaluate('window.__mirrorMePreview.state.status.status'), expectedStatus, 'the requested receiver state must be on screen');
-    assert.equal(await evaluate('window.__mirrorMePreview.state.route'), params.get('route') || 'home', 'the requested route must be on screen');
+    assert.equal(await evaluate('window.__mirrorMePreview.state.route'), params.get('route') || 'panel', 'the requested route must be on screen');
   };
   const screenshot = async name => {
     await until(() => evaluate(`document.getAnimations().every(animation =>
@@ -139,7 +139,7 @@ try {
       .flatMap(element => ['aria-labelledby', 'aria-describedby', 'aria-controls', 'for']
         .flatMap(attribute => (element.getAttribute(attribute) || '').split(/\\s+/).filter(Boolean)
           .filter(id => !document.getElementById(id)).map(id => element.tagName + ':' + id)));
-    const overflow = [...document.querySelectorAll('button, input, select, .setting-row, .mirror-stage, .page-header, .content-dialog')]
+    const overflow = [...document.querySelectorAll('button, input, select, .setting-row, .panel-footer, .titlebar')]
       .filter(visible).filter(element => {
         const bounds = element.getBoundingClientRect();
         return bounds.left < -1 || bounds.right > innerWidth + 1;
@@ -170,26 +170,9 @@ try {
     assert.deepEqual(errors, [], `${name}: browser exceptions`);
     assert.equal(await evaluate("Boolean(document.querySelector('.connection-details, .diagnostics, [data-action=\"copy-diagnostics\"]'))"), false,
       `${name}: connection details must not appear on any page`);
-    const spacing = await evaluate(`(() => {
-      const startup = document.querySelector('#panel-app [data-disclosure="windows-startup"]');
-      if (!startup?.getClientRects().length) return null;
-      const group = startup.nextElementSibling;
-      const heading = group.querySelector('h2').getBoundingClientRect();
-      const tokens = getComputedStyle(startup);
-      return {
-        above: heading.top - startup.getBoundingClientRect().bottom,
-        below: group.querySelector('.settings-rows').getBoundingClientRect().top - heading.bottom,
-        sectionGap: parseFloat(tokens.getPropertyValue('--space-5')),
-        headingGap: parseFloat(tokens.getPropertyValue('--space-3')),
-      };
-    })()`);
-    if (spacing) {
-      assert.equal(spacing.above, spacing.sectionGap, `${name}: gap above Troubleshooting`);
-      assert.equal(spacing.below, spacing.headingGap, `${name}: gap below Troubleshooting`);
-    }
     assert.equal(await evaluate(`(() => {
       const marks = [...document.querySelectorAll('.brand-mark svg, .about-mark svg')];
-      return marks.length > 0 && marks.every(mark =>
+      return marks.every(mark =>
         mark.getAttribute('viewBox') === '0 0 48 48' &&
         mark.querySelector('rect').getAttribute('fill') === '#0369a1' &&
         mark.querySelectorAll('rect').length === 3 &&
@@ -198,173 +181,133 @@ try {
     results.push({ name, ...result });
   };
 
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const key = async (key, code, keyCode, modifiers = 0) => {
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers, ...(key === 'Enter' ? { text: '\r' } : {}) });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers });
+  };
+  const text = () => evaluate('document.querySelector(".app-window").innerText');
+  const fits = selector => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)});
+    return Boolean(el) && el.getBoundingClientRect().bottom <= innerHeight; })()`);
+
   for (const theme of ['light', 'dark']) {
     for (const status of ['stopped', 'starting', 'advertising', 'connecting', 'mirroring', 'paused', 'error']) {
-      await open(`state=${status}&theme=${theme}`);
-      await check(`${status}-${theme}`);
-      assert.equal(await evaluate("Boolean(document.querySelector('.home-hint, .connection-details, .activity-list'))"), false,
-        'the main screen must not show the removed diagnostics area');
-      assert.match(await evaluate("document.querySelector('.scene-caption').textContent"), /Separate video window/);
-      if (status === 'advertising') await screenshot(`ready-${theme}`);
+      await open(`state=${status}&theme=${theme}&pin=1`);
+      await check(`panel-${status}-${theme}`);
+      assert.equal(await evaluate("document.querySelector('.app-window').dataset.view"), 'panel');
+      assert.equal(await fits('#action-quit'), true, `${status}: the footer must fit without scrolling`);
+      assert.doesNotMatch(await text(), /little more room|Separate video window/, 'no taglines or scene captions');
+      await screenshot(`panel-${status}-${theme}`);
     }
-    for (const section of ['connection', 'picture', 'app']) {
-      await open(`route=settings&section=${section}&theme=${theme}&pin=1`);
-      await check(`settings-${section}-${theme}`);
-      if (section === 'app') {
-        await evaluate("document.querySelector('[data-disclosure=\"windows-startup\"]').open = true");
-        await check(`settings-startup-expanded-${theme}`);
-      }
-      if (section === 'picture') await screenshot(`settings-${theme}`);
-    }
-  }
-  for (const theme of ['light', 'dark']) {
-    await open(`state=mirroring&backend=native&theme=${theme}&name=Studio%20PC`);
+    await open(`state=mirroring&backend=native&theme=${theme}&name=Studio%20PC&pin=1`);
     await check(`website-screenshot-${theme}`);
     await screenshot(`website-${theme}`);
+    await open(`onboarding=1&theme=${theme}&pin=1`);
+    await check(`intro-${theme}`);
+    assert.equal(await evaluate("document.querySelector('.app-window').dataset.view"), 'intro');
+    assert.equal(await fits('#action-dismiss-first-run'), true, 'Got it must fit without scrolling');
+    await screenshot(`intro-${theme}`);
+    await open(`route=cast&theme=${theme}`);
+    await check(`cast-${theme}`);
+    await screenshot(`cast-${theme}`);
+    await open(`route=settings&theme=${theme}&pin=1`);
+    await check(`settings-${theme}`);
+    await screenshot(`settings-${theme}`);
+    await open(`route=settings&theme=${theme}&advanced=1&about=1&version=0.2.8`);
+    await check(`settings-expanded-${theme}`);
   }
-  await open('state=advertising&backend=native');
-  await check('native-receiver-ready');
-  assert.equal(await evaluate("Boolean(document.querySelector('.connection-details'))"), false);
-  await open('route=settings&section=app&backend=native');
-  await check('native-troubleshooting-settings');
-  assert.equal(await evaluate("Boolean(document.querySelector('[data-action=\"open-logs-folder\"]') && document.querySelector('[data-action=\"copy-logs-path\"]'))"), true);
-  assert.equal(await evaluate("document.querySelector('#field-verboseLogging').checked"), false);
-  await evaluate(`(() => {
-    const input = document.querySelector('#field-verboseLogging');
-    input.click(); input.focus();
-    window.__mirrorMePreview.emit('log-warning', 'Log storage unavailable');
-  })()`);
-  assert.equal(await evaluate("document.activeElement.id === 'field-verboseLogging' && document.querySelector('#field-verboseLogging').checked"), true);
-  assert.equal(await evaluate("document.querySelector('[data-log-warning]').textContent"), 'Log storage unavailable');
-  await evaluate("document.querySelector('[data-action=\"save-settings\"]').click()");
-  await until(() => evaluate("window.__mirrorMePreview.state.settings.verboseLogging === true && !window.__mirrorMePreview.state.saving"), 'save verbose logging preference');
-  assert.equal(await evaluate("window.__mirrorMePreview.calls.some(call => call[0] === 'start' || call[0] === 'stop')"), false);
-  await screenshot('troubleshooting-settings');
-  await open('route=about&backend=native');
-  await check('native-receiver-help');
+
+  await open('route=settings&about=1&version=0.2.8');
+  assert.equal(await evaluate("document.querySelector('#about-license').href"), 'https://www.gnu.org/licenses/gpl-3.0.txt');
+  assert.equal(await evaluate("document.querySelector('#about-source').href"), 'https://github.com/burkeholland/mirror-me/releases/tag/v0.2.8-preview.1');
+  assert.match(await text(), /Copyright © 2026 Burke Holland/);
+  assert.match(await text(), /not affiliated with or endorsed by Apple Inc\./);
   assert.equal(await evaluate("document.body.textContent.includes('GStreamer')"), false);
-  for (const theme of ['light', 'dark']) {
-    await open(`route=about&theme=${theme}&version=0.2.8`);
-    await check(`about-${theme}`);
-    const aboutLinks = await evaluate(`(() => {
-      const credits = document.querySelector('[data-disclosure="credits"]');
-      credits.open = true;
-      credits.scrollIntoView({ block: 'center' });
-      return {
-        license: document.querySelector('#about-license')?.href,
-        source: document.querySelector('#about-source')?.href,
-        notice: credits.innerText,
-      };
-    })()`);
-    assert.equal(aboutLinks.license, 'https://www.gnu.org/licenses/gpl-3.0.txt');
-    assert.equal(aboutLinks.source, 'https://github.com/burkeholland/mirror-me/releases/tag/v0.2.8-preview.1');
-    assert.match(aboutLinks.notice, /Copyright © 2026 Burke Holland/);
-    assert.match(aboutLinks.notice, /Provided as is, without warranty of any kind/);
-    assert.match(aboutLinks.notice, /redistribution and modification are allowed/);
-    assert.match(aboutLinks.notice, /MirrorMe is not affiliated with or endorsed by Apple Inc\./);
-    await check(`about-license-expanded-${theme}`);
-    await screenshot(`about-license-${theme}`);
-  }
+
   for (const [name, query] of [
-    ['welcome', 'onboarding=1'],
-    ['setup-ready', 'onboarding=1&step=2'],
-    ['setup-starting', 'onboarding=1&step=2&state=starting'],
-    ['setup-error', 'onboarding=1&step=2&state=error'],
-    ['video-output', 'state=connecting&video=1'],
-    ['video-output-recovery', 'state=connecting&video=1&slow=1'],
-    ['ready', 'state=advertising&pin=1'],
     ['long-name', `name=${'A long PC name '.repeat(4)}`],
-    ['help', 'route=about'],
-    ['small-settings', 'route=settings&section=app&theme=dark'],
+    ['long-name-intro', `onboarding=1&name=${'A long PC name '.repeat(4)}`],
+    ['slow', 'state=connecting&slow=1'],
+    ['casting-banner', 'state=mirroring&cast=streaming'],
+    ['cast-pairing', 'route=cast&cast=pairing'],
+    ['cast-streaming', 'route=cast&cast=streaming'],
   ]) {
-    await open(query, 760, 560);
-    await check(`${name}-minimum-window`);
-    if (['welcome', 'ready', 'setup-starting'].includes(name)) await screenshot(`${name}-minimum-window`);
+    await open(query);
+    await check(name);
   }
   await open('state=connecting&slow=1&theme=dark');
-  await until(() => evaluate('window.__mirrorMePreview.state.connectionSlow'), 'display video-wait recovery');
-  await check('slow-connection');
-  await screenshot('connection-recovery');
-  await open('state=connecting&video=1&slow=1&theme=dark');
-  await until(() => evaluate('window.__mirrorMePreview.state.connectionSlow'), 'display video-output recovery');
-  assert.equal(await evaluate("document.body.textContent.includes('Windows has not displayed it')"), true);
-  await check('slow-video-output');
-  await screenshot('video-output-recovery');
+  await until(() => evaluate('window.__mirrorMePreview.state.connectionSlow'), 'display the slow-connection hint');
+  assert.equal(await evaluate("Boolean(document.querySelector('[data-action=\"start-mirroring\"]'))"), true, 'a slow connection offers Try again');
+  await screenshot('panel-slow');
 
-  await open('onboarding=1', 760, 560);
-  assert.equal(await evaluate("document.querySelector('#setup-continue').getBoundingClientRect().bottom <= innerHeight"), true,
-    'the setup Continue button must fit the minimum window without scrolling');
-  await evaluate(`(() => {
-    const input = document.querySelector('#setup-name');
-    input.focus(); input.value = 'Desk PC'; input.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`);
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-  await until(() => evaluate("window.__mirrorMePreview.state.setupStep === 2 && window.__mirrorMePreview.state.status.status === 'advertising'"), 'complete the first setup step');
-  assert.equal(await evaluate("document.querySelector('#action-dismiss-first-run').getBoundingClientRect().bottom <= innerHeight"), true,
-    'the setup Done button must fit the minimum window without scrolling');
-  await evaluate("document.querySelector('#action-dismiss-first-run').click()");
-  await until(() => evaluate('!window.__mirrorMePreview.state.settings.firstRun'), 'finish onboarding');
-  assert.equal(await evaluate("window.__mirrorMePreview.state.settings.deviceName"), 'Desk PC');
-  assert.equal(await evaluate("window.__mirrorMePreview.calls.filter(call => call[0] === 'start').length"), 1);
-  results.push({ name: 'keyboard-onboarding-minimum-window', passed: true });
+  // First run: rename inline, then Got it ends the intro and hides the window.
+  await open('onboarding=1');
+  await click('#action-rename');
+  assert.equal(await evaluate("document.activeElement.id"), 'field-deviceName');
+  await evaluate(`(() => { const input = document.querySelector('#field-deviceName');
+    input.value = 'Desk PC'; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await key('Enter', 'Enter', 13);
+  await until(() => evaluate("window.__mirrorMePreview.state.settings.deviceName === 'Desk PC' && !window.__mirrorMePreview.state.renaming"), 'rename this PC');
+  await click('#action-dismiss-first-run');
+  await until(() => evaluate('!window.__mirrorMePreview.state.settings.firstRun'), 'finish the intro');
+  assert.equal(await evaluate("window.__mirrorMePreview.calls.some(call => call[0] === 'hide')"), true, 'Got it hides the window');
+  assert.equal(await evaluate("document.querySelector('.app-window').dataset.view"), 'panel');
+  results.push({ name: 'intro-rename-and-dismiss', passed: true });
 
+  // A first connection also ends the intro.
+  await open('onboarding=1');
+  await evaluate("window.__mirrorMePreview.setStatus('mirroring')");
+  await until(() => evaluate('!window.__mirrorMePreview.state.settings.firstRun'), 'first connection ends the intro');
+
+  // Settings save instantly and live updates keep focus.
   await open('route=settings');
   assert.equal(await evaluate(`(() => {
     const input = document.querySelector('#field-deviceName');
     input.focus(); input.value = 'Living room PC'; input.setSelectionRange(3, 7);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     window.__mirrorMePreview.setStatus('connecting');
-    return document.activeElement === input && input.selectionStart === 3 && input.selectionEnd === 7
-      && document.querySelector('[data-save-bar]').hidden === false;
+    return document.activeElement === input && input.selectionStart === 3 && input.selectionEnd === 7;
   })()`), true, 'live receiver updates must preserve the focused input and selection');
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 's', code: 'KeyS', modifiers: 2, windowsVirtualKeyCode: 83 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 's', code: 'KeyS', modifiers: 2, windowsVirtualKeyCode: 83 });
-  await until(() => evaluate("window.__mirrorMePreview.state.settings.deviceName === 'Living room PC' && !window.__mirrorMePreview.state.saving"), 'save with Ctrl+S');
-  assert.equal(await evaluate("document.activeElement.id === 'field-deviceName' && document.activeElement.selectionStart === 3 && document.activeElement.selectionEnd === 7"), true, 'saving must preserve keyboard focus and selection');
-  await evaluate(`document.querySelector('#field-requirePin').click()`);
-  assert.equal(await evaluate("Boolean(document.querySelector('.pin-setting'))"), true, 'pairing controls must appear immediately');
-  await evaluate("document.querySelector('#nav-home').click()");
-  assert.equal(await evaluate("document.querySelector('dialog').matches(':modal') && document.activeElement.id === 'dialog-cancel'"), true, 'unsaved edits need a focused, modal confirmation');
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-  await until(() => evaluate('!document.querySelector("dialog")'), 'close confirmation with Escape');
-  assert.equal(await evaluate("window.__mirrorMePreview.state.route === 'settings' && window.__mirrorMePreview.state.draft.requirePin"), true, 'Escape must keep edits');
-  await evaluate("document.querySelector('#action-revert-settings').click()");
-  await evaluate("document.querySelector('#tab-app').click()");
-  await evaluate(`(() => {
-    const select = document.querySelector('#field-theme');
-    select.value = 'dark'; select.dispatchEvent(new Event('change', { bubbles: true }));
-  })()`);
-  assert.equal(await evaluate("document.documentElement.dataset.mode"), 'dark', 'theme changes should preview immediately');
-  await evaluate("document.querySelector('#action-revert-settings').click()");
-  assert.equal(await evaluate("document.documentElement.dataset.mode"), 'light', 'Revert should undo the preview');
-  await evaluate("document.querySelector('#tab-picture').focus()");
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
-  assert.equal(await evaluate("window.__mirrorMePreview.state.settingsSection"), 'app', 'arrow keys should select the next settings tab');
-  results.push({ name: 'keyboard-drafts-focus-theme', passed: true });
+  await key('Enter', 'Enter', 13);
+  await until(() => evaluate("window.__mirrorMePreview.state.settings.deviceName === 'Living room PC' && !window.__mirrorMePreview.state.saving"), 'save the PC name with Enter');
+  await click('#field-requirePin');
+  await until(() => evaluate("window.__mirrorMePreview.state.settings.requirePin && Boolean(document.querySelector('.pin-row'))"), 'save the code setting instantly');
+  await evaluate(`(() => { const select = document.querySelector('#field-theme');
+    select.value = 'dark'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  assert.equal(await evaluate("document.documentElement.dataset.mode"), 'dark', 'theme changes apply immediately');
+  await until(() => evaluate("window.__mirrorMePreview.state.settings.theme === 'dark'"), 'save the theme');
+  await click('#field-verboseLogging');
+  await until(() => evaluate("window.__mirrorMePreview.state.settings.verboseLogging && !window.__mirrorMePreview.state.saving"), 'save detailed logs');
+  await evaluate("window.__mirrorMePreview.emit('log-warning', 'Log storage unavailable')");
+  assert.equal(await evaluate("document.querySelector('[data-log-warning]').textContent"), 'Log storage unavailable');
+  assert.equal(await evaluate("window.__mirrorMePreview.calls.some(call => call[0] === 'start' || call[0] === 'stop')"), false);
+  await key('Escape', 'Escape', 27);
+  await until(() => evaluate("window.__mirrorMePreview.state.route === 'panel'"), 'Escape returns to the panel');
+  await key(',', 'Comma', 188, 2);
+  await until(() => evaluate("window.__mirrorMePreview.state.route === 'settings'"), 'Ctrl+, opens Settings');
+  results.push({ name: 'settings-instant-save-keyboard', passed: true });
 
-  await open('state=advertising');
-  await evaluate("document.querySelector('#home-guide').click()");
-  await check('connection-guide');
-  await screenshot('connection-guide');
-  assert.equal(await evaluate("document.querySelector('dialog').matches(':modal')"), true);
-  await evaluate("document.querySelector('#disclosure-guide-trouble').click()");
-  const scroll = await evaluate(`(() => {
-    const dialog = document.querySelector('dialog'); dialog.scrollTop = 180;
-    const previous = dialog.scrollTop; window.__mirrorMePreview.setStatus('connecting');
-    return { previous, current: document.querySelector('dialog').scrollTop };
-  })()`);
-  assert.equal(scroll.current, scroll.previous, 'live updates must preserve dialog scroll');
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-  assert.equal(await evaluate("document.querySelector('dialog').contains(document.activeElement)"), true, 'keyboard focus must stay inside the guide');
+  // Cast: pick a TV, pair, stop. Selection uses a background, never a left bar.
+  await open('route=cast');
+  await click('#cast-target-0');
+  assert.equal(await evaluate(`(() => { const style = getComputedStyle(document.querySelector('.target.is-selected'));
+    return style.borderLeftWidth === '0px' && style.backgroundColor !== 'rgba(0, 0, 0, 0)'; })()`), true, 'selected TV uses a background highlight');
+  await click('#action-cast-start');
+  await until(() => evaluate("Boolean(document.querySelector('#cast-pin'))"), 'show the TV code form');
+  await evaluate(`(() => { const input = document.querySelector('#cast-pin'); input.value = '1234';
+    input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await click('#cast-pair-submit');
+  await until(() => evaluate("window.__mirrorMePreview.state.cast.status === 'streaming'"), 'start casting');
+  await screenshot('cast-streaming');
+  await click('#action-cast-stop');
+  await until(() => evaluate("window.__mirrorMePreview.calls.some(call => call[0] === 'cast-stop')"), 'stop casting');
+  results.push({ name: 'cast-flow', passed: true });
 
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'dark' }] });
   await open('state=connecting&theme=system');
   assert.equal(await evaluate('document.documentElement.dataset.mode'), 'dark');
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.spin')).animationName"), 'spinner-rotate');
+  assert.equal(await evaluate("document.getAnimations().filter(animation => animation.animationName !== 'spinner-rotate').length"), 0, 'nothing fades or slides in');
   await check('reduced-motion-system-theme');
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
   await open('route=settings');
@@ -372,7 +315,7 @@ try {
   await screenshot('high-contrast');
   assert.deepEqual([...externalRequests], [], 'the UI must not need external fonts, styles, or scripts');
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
-  console.log(`Passed ${results.length} browser scenarios, plus keyboard, focus, modal, and offline-asset assertions.`);
+  console.log(`Passed ${results.length} browser scenarios, plus keyboard, focus, and offline-asset assertions.`);
   console.log(`Screenshots and results: ${output}`);
 } finally {
   if (socket?.readyState === WebSocket.OPEN) {

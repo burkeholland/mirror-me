@@ -13,7 +13,7 @@ const {
   state, receiveCastEvent, navigate, selectCastTarget, startDesktopCast, stopDesktopCast,
   submitCastPIN, discoverCastTargets, forgetCastTarget, receiveEngineEvent,
 } = await vite.ssrLoadModule('/src/state.js');
-const { renderApp } = await vite.ssrLoadModule('/src/render.js');
+const { renderApp, currentView } = await vite.ssrLoadModule('/src/render.js');
 const noop = () => {};
 const originalWindow = globalThis.window;
 const calls = [];
@@ -23,7 +23,7 @@ beforeEach(() => {
   calls.length = 0;
   Object.assign(state, {
     settings: { ...settingsFixture }, draft: { ...settingsFixture },
-    route: 'cast', status: { status: 'advertising' }, details: {}, dialog: null,
+    route: 'cast', status: { status: 'advertising' }, details: {}, renaming: false,
     scrollPositions: {}, focusTarget: '', toasts: [], error: '',
     cast: castSnapshotFixture('ready'), castSelected: '', castPin: '', castError: '', castAction: '',
   });
@@ -46,10 +46,11 @@ function button(action) {
   return html().match(new RegExp(`<button\\b[^>]*data-action="${action}"[^>]*>[\\s\\S]*?<\\/button>`))?.[0];
 }
 
-test('casting is a separate route and does not require receiver onboarding', () => {
+test('casting is a separate route and does not require the first-run intro', () => {
   state.settings.firstRun = true;
-  assert.match(html(), /This PC to Apple TV/);
-  assert.doesNotMatch(html(), /id="setup-form"/);
+  assert.equal(currentView(), 'cast');
+  assert.match(html(), /Pick a TV/);
+  assert.doesNotMatch(html(), /id="rename-form"|data-action="dismiss-first-run"/);
   assert.equal(state.status.status, 'advertising');
 });
 
@@ -60,31 +61,24 @@ test('discovery and target selection do not capture; sharing is explicit', async
   selectCastTarget(state.cast.targets[0].id, noop);
   assert.equal(calls.length, 1);
   assert.doesNotMatch(button('cast-start'), /\bdisabled\b/);
-  assert.match(html(), /including notifications/);
+  assert.match(html(), /class="target is-selected"[^>]*data-target-id="AABBCCDDEEFF"[^>]*aria-pressed="true"/);
+  assert.match(html(), /Everyone can see your whole screen/);
   await startDesktopCast(noop);
   assert.deepEqual(calls.at(-1), ['start', 'AABBCCDDEEFF']);
 });
 
 test('discovery animates both loading indicators', () => {
   state.cast.status = 'discovering';
-  const result = html();
-  assert.match(button('cast-discover'), /class="icon spin"/);
-  assert.match(result, /class="cast-empty"[\s\S]*class="icon spin"/);
+  state.cast.targets = [];
+  assert.match(button('cast-discover'), /class="icon spin"[\s\S]*Searching/);
+  assert.match(html(), /role="status"><svg class="icon spin"[\s\S]*?Looking for TVs/);
 });
 
-test('source summary avoids a redundant destination illustration', () => {
-  const source = html().match(/<section class="cast-source"[\s\S]*?<\/section>/)?.[0] || '';
-  assert.match(source, /Your primary display/);
-  assert.match(source, /class="cast-source-icon"/);
-  assert.equal((source.match(/class="icon /g) || []).length, 1);
-  assert.equal((source.match(/class="cast-source-icon"/g) || []).length, 1);
-});
-
-test('audio-only devices remain visible but cannot be selected', () => {
+test('audio-only devices are not offered and cannot be selected', () => {
   selectCastTarget(state.cast.targets[1].id, noop);
   assert.equal(state.castSelected, '');
-  assert.match(html(), /Kitchen speaker/);
-  assert.match(html(), /data-target-id="112233445566"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html(), /Kitchen speaker|112233445566/);
+  assert.match(html(), /Living Room TV/);
 });
 
 test('PIN input is inline, validated, cleared, and never stored in settings', async () => {
@@ -127,9 +121,12 @@ test('streaming is announced across routes without rebuilding settings', () => {
   const renders = [];
   receiveCastEvent(castSnapshotFixture('streaming', 1), options => renders.push(options));
   assert.deepEqual(renders, [{ castOnly: true }]);
-  assert.match(html(), /Sharing your primary display/);
-  assert.match(html(), /cast-banner-stop/);
   assert.equal(state.draft.deviceName, 'Unsaved PC name');
+  state.route = 'cast';
+  assert.match(html(), /Showing your whole screen/);
+  state.route = 'panel';
+  assert.match(html(), /Casting to Living Room TV/);
+  assert.doesNotMatch(button('cast-stop'), /\bdisabled\b/);
 });
 
 test('receiver events leave casting state and PIN untouched', () => {
@@ -170,7 +167,7 @@ test('discovery failure does not masquerade as success and can be retried', asyn
 
 test('navigation never starts or stops desktop capture', () => {
   state.cast = castSnapshotFixture('streaming');
-  navigate('home', noop);
+  navigate('panel', noop);
   navigate('cast', noop);
   assert.deepEqual(calls, []);
   assert.equal(state.cast.status, 'streaming');
@@ -185,10 +182,9 @@ test('forgetting pairing calls only the selected target identity', async () => {
 test('missing helper has an honest unavailable state and no enabled Start', () => {
   state.cast.available = false;
   state.cast.targets = [];
-  state.cast.lastError = 'Extract the complete sender bundle.';
-  assert.match(html(), /Extract the complete sender bundle/);
-  assert.match(button('cast-start'), /\bdisabled\b/);
-  assert.match(button('cast-discover'), /\bdisabled\b/);
+  assert.match(html(), /Casting isn't available in this build/);
+  assert.equal(button('cast-start'), undefined);
+  assert.equal(button('cast-discover'), undefined);
 });
 
 test('a stop failure stays visible with a retry action on other pages', async () => {
@@ -196,9 +192,11 @@ test('a stop failure stays visible with a retry action on other pages', async ()
   state.cast = castSnapshotFixture('streaming', 1);
   window.go.main.App.StopDesktopCast = async () => { throw new Error('Capture has not exited. Quit MirrorMe.'); };
   await stopDesktopCast(noop);
-  assert.match(html(), /Capture has not exited\. Quit MirrorMe/);
-  state.cast.status = 'error';
-  assert.match(html(), /Desktop sharing needs attention/);
+  state.route = 'panel';
+  assert.match(button('cast-stop'), /id="cast-banner-stop"/);
+  assert.doesNotMatch(button('cast-stop'), /\bdisabled\b/);
+  state.route = 'cast';
+  assert.match(html(), /role="alert"[\s\S]*Capture has not exited\. Quit MirrorMe/);
   assert.doesNotMatch(button('cast-stop'), /\bdisabled\b/);
 });
 

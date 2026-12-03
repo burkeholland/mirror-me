@@ -29,7 +29,7 @@ func TestReceiverLaunchPolicy(t *testing.T) {
 		automatic bool
 		want      bool
 	}{
-		{"wait for onboarding", true, true, false},
+		{"ready during first run", true, true, true},
 		{"automatic receiving after setup", false, true, true},
 		{"respect manual receiving", false, false, false},
 		{"manual receiving on first run", true, false, false},

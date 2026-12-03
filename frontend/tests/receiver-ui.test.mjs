@@ -14,17 +14,20 @@ const vite = await createServer({
 });
 const {
   state, load, receiveEngineEvent, receiveSettingsUpdate, startMirroring, stopMirroring,
-  beginSetup, dismissFirstRun, saveDraft, regeneratePin, navigate, finishNavigation,
-  tickConnection, hasDraftChanges, setDraftField, revertDraft,
-  copyDeviceName, openExternalURL, openDialog, showMirroredScreen, receiveLogWarning, openLogsFolder,
+  dismissFirstRun, saveDraft, changeSetting, regeneratePin, navigate,
+  startRename, finishRename, tickConnection, hasDraftChanges, setDraftField,
+  openExternalURL, showMirroredScreen, receiveLogWarning, openLogsFolder,
   chooseCaptureFolder, resetCaptureFolder, CONNECTION_WAIT_MS,
 } = await vite.ssrLoadModule('/src/state.js');
-const { renderApp, refreshReceiverStatus } = await vite.ssrLoadModule('/src/render.js');
+const { renderApp, refreshReceiverStatus, currentView } = await vite.ssrLoadModule('/src/render.js');
 const { bindEvents, bindShortcuts } = await vite.ssrLoadModule('/src/events.js');
 const { applyTheme } = await vite.ssrLoadModule('/src/theme.js');
 const originalWindow = globalThis.window;
 const originalDocument = globalThis.document;
 const noop = () => {};
+const settle = () => new Promise(resolve => setImmediate(resolve));
+let saves;
+let hides;
 
 after(async () => {
   globalThis.window = originalWindow;
@@ -33,13 +36,13 @@ after(async () => {
 });
 
 beforeEach(() => {
+  saves = [];
+  hides = 0;
   Object.assign(state, {
-    settings: { ...settingsFixture }, draft: { ...settingsFixture }, route: 'home',
+    settings: { ...settingsFixture }, draft: { ...settingsFixture }, route: 'panel', renaming: false,
     status: { status: 'stopped' }, statusSince: 0, connectionSlow: false,
     logWarning: '', logsFolder: '', toasts: [], error: '', fieldError: '', busy: false, busyAction: '',
-    saving: false, maximised: false, loading: false, settingsSection: 'connection',
-    setupStep: 1, setupName: settingsFixture.deviceName, details: {},
-    scrollPositions: {}, dialog: null, returnFocus: '', focusTarget: '',
+    saving: false, loading: false, details: {}, scrollPositions: {}, focusTarget: '',
     cast: castSnapshotFixture(), castSelected: '', castPin: '', castError: '', castAction: '',
   });
   globalThis.document = undefined;
@@ -52,12 +55,12 @@ beforeEach(() => {
       GetVersion: async () => 'test',
       GetSettingsFolder: async () => 'settings',
       GetLogsFolder: async () => 'logs',
-      SaveSettings: async next => ({ ...next }),
+      SaveSettings: async next => { saves.push(next); return { ...next }; },
       StartMirroring: async () => {},
       StopMirroring: async () => {},
       OpenExternalURL: async () => {},
     } } },
-    runtime: { WindowIsMaximised: async () => false, ClipboardSetText: async () => true },
+    runtime: { WindowHide: () => { hides++; } },
   };
 });
 
@@ -71,29 +74,43 @@ function buttonHTML(html, action) {
   return html.match(new RegExp(`<button\\b[^>]*data-action="${action}"[^>]*>[\\s\\S]*?<\\/button>`))?.[0];
 }
 
+function boundHandlers() {
+  const handlers = {};
+  bindEvents({ addEventListener: (name, callback) => { handlers[name] = callback; }, querySelector: () => null }, noop);
+  return handlers;
+}
+
+function shortcuts() {
+  let keydown;
+  bindShortcuts({ addEventListener: (_, handler) => { keydown = handler; } }, noop);
+  return key => {
+    let prevented = false;
+    keydown({ ...key, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+}
+
 test('title bar and About use the unchanged website brand mark', async () => {
   const websiteMark = (await readFile(new URL('../../site/assets/mark.svg', import.meta.url), 'utf8')).trim();
   const appMark = (await readFile(new URL('../src/assets/mark.svg', import.meta.url), 'utf8')).trim();
   assert.equal(appMark, websiteMark, 'Regenerate app branding when the website mark changes');
-  for (const route of ['home', 'about']) {
-    state.route = route;
-    const html = renderHTML();
-    assert.ok(html.includes(`<div class="brand-mark" aria-hidden="true">${websiteMark}`));
-    if (route === 'about') assert.ok(html.includes(`<div class="about-mark" aria-hidden="true">${websiteMark}`));
-  }
+  assert.ok(renderHTML().includes(`<div class="brand-mark" aria-hidden="true">${websiteMark}`));
+  state.route = 'settings';
+  assert.ok(renderHTML().includes(`<div class="about-mark" aria-hidden="true">${websiteMark}`));
 });
 
-test('About shows copyright and warranty information with version-specific source links', () => {
-  state.route = 'about';
+test('About in Settings shows copyright and warranty information with version-specific source links', () => {
+  state.route = 'settings';
   state.version = '0.2.8';
   const html = renderHTML();
-  assert.match(html, /Copyright &copy; 2026 Burke Holland/);
-  assert.match(html, /Provided as is, without warranty of any kind/);
-  assert.match(html, /The combined app is distributed under GNU GPL version 3 or later; redistribution and modification are allowed under that license/);
-  assert.match(html, /MirrorMe is not affiliated with or endorsed by Apple Inc\./);
-  assert.match(html, /href="https:\/\/www\.gnu\.org\/licenses\/gpl-3\.0\.txt"[^>]+id="about-license"/);
-  assert.match(html, /href="https:\/\/github\.com\/burkeholland\/mirror-me\/releases\/tag\/v0\.2\.8-preview\.1"[^>]+id="about-source"/);
-  assert.match(html, /id="about-source"[^>]+data-action="open-link"/);
+  const about = html.slice(html.indexOf('data-disclosure="about"'));
+  assert.match(about, /Copyright &copy; 2026 Burke Holland/);
+  assert.match(about, /Provided as is, without warranty of any kind/);
+  assert.match(about, /The combined app is distributed under GNU GPL version 3 or later; redistribution and modification are allowed under that license/);
+  assert.match(about, /MirrorMe is not affiliated with or endorsed by Apple Inc\./);
+  assert.match(about, /href="https:\/\/www\.gnu\.org\/licenses\/gpl-3\.0\.txt"[^>]+id="about-license"/);
+  assert.match(about, /href="https:\/\/github\.com\/burkeholland\/mirror-me\/releases\/tag\/v0\.2\.8-preview\.1"[^>]+id="about-source"/);
+  assert.match(about, /id="about-source"[^>]+data-action="open-link"/);
 });
 
 test('startup and connection can both be cancelled', () => {
@@ -104,6 +121,8 @@ test('startup and connection can both be cancelled', () => {
     assert.match(button, />Cancel</);
     assert.doesNotMatch(button, /\bdisabled\b/);
   }
+  state.status = { status: 'starting' };
+  assert.match(renderHTML(), /Getting ready/);
 });
 
 test('Cancel stays enabled while a start command is pending', () => {
@@ -113,24 +132,26 @@ test('Cancel stays enabled while a start command is pending', () => {
   assert.doesNotMatch(buttonHTML(renderHTML(), 'stop-mirroring'), /\bdisabled\b/);
 });
 
-test('the connection page explains separate video before and after connecting', () => {
-  for (const status of ['stopped', 'starting', 'advertising', 'connecting', 'mirroring']) {
-    state.status = { status, deviceName: 'Example iPhone' };
-    const html = renderHTML();
-    assert.doesNotMatch(html, /home-hint|data-disclosure="home-details"|data-activity-list|Copy details/);
-    assert.match(html, /class="scene-caption">Separate video window/);
-    if (status === 'mirroring') {
-      assert.match(html, /MirrorMe - iPhone screen/);
-      assert.ok(buttonHTML(html, 'show-mirrored-screen'));
-    }
-    assert.doesNotMatch(html, /<video\b/);
-  }
+test('the panel gives one clear next step for each receiver state', () => {
+  state.status = snapshotFixture('advertising');
+  let html = renderHTML();
+  assert.match(html, /On your iPhone, pick[\s\S]*Preview PC[\s\S]*Screen Mirroring/);
+  assert.equal(html.match(/class="panel-actions"/), null);
+  state.status = snapshotFixture('mirroring');
+  html = renderHTML();
+  assert.match(buttonHTML(html, 'show-mirrored-screen'), /Show screen/);
+  assert.match(buttonHTML(html, 'stop-mirroring'), />Stop</);
+  state.status = snapshotFixture('stopped');
+  html = renderHTML();
+  assert.match(buttonHTML(html, 'start-mirroring'), /Start receiving/);
+  assert.ok(html.includes('id="nav-settings"'));
+  assert.ok(buttonHTML(html, 'quit'));
 });
 
 test('an unnamed native phone is not shown as disconnected', () => {
   for (const status of ['connecting', 'mirroring', 'paused']) {
     state.status = { status, backend: 'native', deviceName: '' };
-    assert.doesNotMatch(renderHTML(), /Not connected/);
+    assert.doesNotMatch(renderHTML(), /Not connected|Not receiving/);
   }
 });
 
@@ -138,16 +159,13 @@ test('paused mirroring explains recovery without showing a live screen or a conn
   state.status = { status: 'paused', backend: 'native', videoReceived: false, connectedAt: null };
   state.connectionSlow = true;
   const html = renderHTML();
-  assert.match(html, /Mirroring is paused/);
+  assert.match(html, /Paused\. Unlock your iPhone to continue\./);
   assert.match(html, /data-receiver-label>Paused</);
-  assert.doesNotMatch(html, /data-diagnostic-status/);
-  assert.match(html, /Unlock your iPhone to resume/);
-  assert.match(html, /stop <strong>Screen Mirroring<\/strong> on your iPhone, then choose this PC again/);
-  assert.match(buttonHTML(html, 'stop-mirroring'), /Stop mirroring/);
+  assert.match(buttonHTML(html, 'stop-mirroring'), />Stop</);
   assert.doesNotMatch(buttonHTML(html, 'stop-mirroring'), /\bdisabled\b/);
   assert.equal(buttonHTML(html, 'show-mirrored-screen'), undefined);
   assert.equal(buttonHTML(html, 'start-mirroring'), undefined);
-  assert.doesNotMatch(html, /You're mirroring|is sharing its screen|data-elapsed|connection-progress|video hasn't arrived/);
+  assert.doesNotMatch(html, /data-elapsed|screen hasn't arrived|Waiting for video/);
 });
 
 test('a paused receiver keeps Stop available while a start or settings save is pending', () => {
@@ -172,72 +190,15 @@ test('a stale Show screen action cannot reopen a paused video window', async () 
   assert.equal(shows, 1);
 });
 
-test('onboarding handles a receiver pause without claiming success or waiting for discovery', () => {
+test('first run steps aside while an iPhone is connected or paused', () => {
   state.settings.firstRun = true;
-  state.setupStep = 2;
   state.status = snapshotFixture('paused');
+  assert.equal(currentView(), 'panel');
   const html = renderHTML();
-  assert.match(html, /Mirroring is paused/);
-  assert.match(html, /Unlock your iPhone to resume/);
-  assert.match(html, /hidden until video resumes/);
-  assert.match(buttonHTML(html, 'stop-mirroring'), /Stop mirroring/);
-  assert.match(buttonHTML(html, 'dismiss-first-run'), />Done</);
-  assert.equal(buttonHTML(html, 'show-mirrored-screen'), undefined);
-  assert.doesNotMatch(html, /Once this PC is ready|You're connected|is mirroring\.|connection-progress/);
-});
-
-test('Help and the connection guide explain receiver-reported pause and phone-side recovery', () => {
-  state.status = snapshotFixture('paused');
-  state.route = 'about';
-  let html = renderHTML();
-  assert.match(html, /data-disclosure="help-paused"/);
-  assert.match(html, /receiver reported a pause/);
-  assert.match(html, /Unlock your iPhone to resume/);
-  assert.match(html, /choose this PC again/);
-  openDialog('guide', noop);
-  html = renderHTML();
-  const dialog = html.slice(html.indexOf('<dialog'));
-  assert.match(dialog, /Mirroring is paused/);
-  assert.match(dialog, /Unlock your iPhone to resume/);
-  assert.doesNotMatch(dialog, /class="connection-steps"/);
-});
-
-test('native picture settings describe the decoder that is actually used', () => {
-  state.status = { status: 'advertising', backend: 'native' };
-  state.route = 'settings';
-  state.settingsSection = 'picture';
-  const html = renderHTML();
-  assert.match(html, /This preview uses software decoding/);
-  assert.doesNotMatch(html, /data-field="hardwareDecode"/);
-  assert.match(html, /data-field="h265"/);
-});
-
-test('capture folder settings show defaults and stage selected paths for saving', async () => {
-  state.route = 'settings';
-  state.settingsSection = 'app';
-  let html = renderHTML();
-  assert.match(html, /Default: Pictures\\MirrorMe/);
-  assert.match(html, /Default: Videos\\MirrorMe/);
-  window.go.main.App.ChooseScreenshotsFolder = async () => 'C:\\Captures\\Screenshots';
-  await chooseCaptureFolder('screenshotsFolder', noop);
-  assert.equal(state.draft.screenshotsFolder, 'C:\\Captures\\Screenshots');
-  assert.equal(hasDraftChanges(), true);
-  html = renderHTML();
-  assert.match(html, /C:\\Captures\\Screenshots/);
-  resetCaptureFolder('screenshotsFolder', noop);
-  assert.equal(state.draft.screenshotsFolder, '');
-});
-
-test('native receiver guidance has no runtime-download or service-install step', () => {
-  state.status = { status: 'advertising', backend: 'native' };
-  let html = renderHTML();
-  assert.doesNotMatch(html, /data-diagnostic-status/);
-  assert.doesNotMatch(html, /Download receiver files|Allow discovery|113 MB/);
-  state.route = 'about';
-  html = renderHTML();
-  assert.match(html, /AirPlay protocol code and audio codecs are built into MirrorMe/);
-  assert.match(html, /No separate receiver download or discovery service is installed/);
-  assert.doesNotMatch(html, /GStreamer|uses UxPlay/);
+  assert.match(html, /Unlock your iPhone to continue/);
+  assert.equal(buttonHTML(html, 'dismiss-first-run'), undefined);
+  state.status = snapshotFixture('advertising');
+  assert.equal(currentView(), 'intro');
 });
 
 test('a live ready event wins over an older initial status request', async () => {
@@ -259,7 +220,7 @@ test('a live startup error is not replaced by an older initial status request', 
   await loading;
   assert.equal(state.status.status, 'error');
   assert.match(renderHTML(), /Receiver did not become ready\./);
-  assert.ok(buttonHTML(renderHTML(), 'start-mirroring'));
+  assert.match(buttonHTML(renderHTML(), 'start-mirroring'), /Try again/);
 });
 
 test('newer settings events also win over initial loading', async () => {
@@ -280,14 +241,6 @@ test('initial-load errors provide recovery rather than an endless loading screen
   assert.equal(state.loading, false);
   assert.match(renderHTML(), /Cannot read settings/);
   assert.ok(buttonHTML(renderHTML(), 'reload'));
-});
-
-test('opening help before settings load gives feedback without rendering an invalid dialog', () => {
-  state.settings = null;
-  state.draft = null;
-  openDialog('guide', noop);
-  assert.equal(state.dialog, null);
-  assert.match(state.toasts[0].message, /Try again/);
 });
 
 test('Cancel invokes the stop binding and restores the controls', async () => {
@@ -315,105 +268,144 @@ test('a superseded start completion does not unlock a still-running cancellation
   assert.equal(state.error, '');
 });
 
-test('first run is one focused setup rather than stacked status and welcome cards', () => {
+test('first run shows one intro with the PC name instead of the panel', () => {
   state.settings.firstRun = true;
+  state.status = snapshotFixture('advertising');
   const html = renderHTML();
-  assert.match(html, /Step 1 of 2/);
-  assert.match(html, /id="setup-name"/);
-  assert.doesNotMatch(html, /Recent activity|class="mirror-stage"/);
-  assert.ok(buttonHTML(html, 'dismiss-first-run'));
+  assert.equal(currentView(), 'intro');
+  assert.match(html, /MirrorMe lives in your taskbar/);
+  assert.match(html, /class="pc-name"[^>]*>Preview PC</);
+  assert.match(html, /Rename this PC/);
+  assert.match(buttonHTML(html, 'dismiss-first-run'), /Got it/);
+  assert.doesNotMatch(html, /id="nav-settings"|Download receiver|Bonjour|Allow discovery/);
 });
 
-test('onboarding saves the chosen name before starting and finishes only when requested', async () => {
+test('a receiver error is shown once, not as both a banner and a callout', () => {
+  for (const firstRun of [true, false]) {
+    state.settings.firstRun = firstRun;
+    state.status = { ...snapshotFixture('stopped'), status: 'error', lastError: 'Port 7000 is in use' };
+    state.error = 'Port 7000 is in use';
+    assert.equal(renderHTML().match(/Port 7000 is in use/g).length, 1);
+  }
+});
+
+test('the intro rename saves the name, and Got it finishes setup and hides the window', async () => {
   state.settings.firstRun = true;
   state.draft.firstRun = true;
-  state.setupName = '  Living room PC  ';
-  const calls = [];
-  window.go.main.App.SaveSettings = async next => { calls.push(['save', next]); return next; };
-  window.go.main.App.StartMirroring = async () => { calls.push(['start']); };
-  await beginSetup(noop);
-  assert.equal(calls[0][0], 'save');
-  assert.equal(calls[0][1].deviceName, 'Living room PC');
-  assert.equal(calls[1][0], 'start');
-  assert.equal(state.setupStep, 2);
+  state.status = snapshotFixture('advertising');
+  startRename(noop);
+  assert.equal(state.focusTarget, 'field-deviceName');
+  assert.match(renderHTML(), /<form class="name-card" id="rename-form">[\s\S]*id="field-deviceName"/);
+  setDraftField('deviceName', 'Living room PC', noop);
+  await finishRename(noop);
+  assert.equal(state.renaming, false);
+  assert.equal(state.settings.deviceName, 'Living room PC');
   assert.equal(state.settings.firstRun, true);
+  assert.equal(hides, 0);
   await dismissFirstRun(noop);
-  assert.equal(state.settings.firstRun, false);
+  assert.equal(saves.at(-1).firstRun, false);
+  assert.equal(saves.at(-1).deviceName, 'Living room PC');
+  assert.equal(hides, 1);
+  assert.equal(currentView(), 'panel');
 });
 
-test('discovery name limits are checked before saving or starting', async () => {
-  let saves = 0;
-  window.go.main.App.SaveSettings = async next => { saves++; return next; };
-  state.setupName = '\u754c'.repeat(17);
-  await beginSetup(noop);
-  assert.equal(saves, 0);
+test('Got it saves a pending rename first and keeps the intro open when saving fails', async () => {
+  state.settings.firstRun = true;
+  state.draft.firstRun = true;
+  startRename(noop);
+  setDraftField('deviceName', ' ', noop);
+  await dismissFirstRun(noop);
+  assert.match(state.fieldError, /Give this PC a name/);
+  assert.equal(saves.length, 0);
+  assert.equal(hides, 0);
+
+  setDraftField('deviceName', 'Desk PC', noop);
+  window.go.main.App.SaveSettings = async next => {
+    saves.push(next);
+    if (next.firstRun === false) throw new Error('Save failed');
+    return { ...next };
+  };
+  await dismissFirstRun(noop);
+  assert.equal(state.settings.deviceName, 'Desk PC');
+  assert.equal(state.settings.firstRun, true);
+  assert.equal(state.error, 'Save failed');
+  assert.equal(state.saving, false);
+  assert.equal(hides, 0);
+  assert.equal(currentView(), 'intro');
+});
+
+test('the first connection dismisses the intro without hiding the window', async () => {
+  state.settings.firstRun = true;
+  state.draft.firstRun = true;
+  state.status = snapshotFixture('advertising');
+  receiveEngineEvent({ Snapshot: snapshotFixture('mirroring') }, noop);
+  await settle();
+  assert.equal(saves.at(-1).firstRun, false);
+  assert.equal(state.settings.firstRun, false);
+  assert.equal(hides, 0);
+  assert.equal(currentView(), 'panel');
+});
+
+test('discovery name limits are checked before saving', async () => {
+  state.draft.deviceName = '\u754c'.repeat(17);
+  assert.equal(await saveDraft(noop), false);
   assert.match(state.fieldError, /shorter PC name/);
   state.draft.deviceName = 'a'.repeat(51);
   assert.equal(await saveDraft(noop), false);
-  assert.equal(saves, 0);
-});
-
-test('onboarding and Settings share one PC-name draft', () => {
-  state.settings.firstRun = true;
-  state.draft.firstRun = true;
-  state.setupName = 'Draft PC';
-  setDraftField('deviceName', 'Draft PC', noop);
-  navigate('settings', noop);
-  assert.equal(state.dialog.kind, 'unsaved');
-  receiveSettingsUpdate({ ...settingsFixture, firstRun: true, theme: 'dark' }, noop);
-  assert.equal(state.setupName, 'Draft PC');
-  revertDraft(noop);
-  assert.equal(state.setupName, settingsFixture.deviceName);
-});
-
-test('finishing the name step clears normalization-only differences', async () => {
-  state.settings.firstRun = true;
-  state.draft.firstRun = true;
-  state.setupName = '  Desk PC  ';
-  state.draft.deviceName = state.setupName;
-  await beginSetup(noop);
-  assert.equal(state.setupName, 'Desk PC');
-  assert.equal(state.draft.deviceName, 'Desk PC');
-  assert.equal(hasDraftChanges(), false);
-});
-
-test('a failed onboarding save never starts the receiver or skips a step', async () => {
-  let started = false;
-  window.go.main.App.SaveSettings = async () => { throw new Error('Save failed'); };
-  window.go.main.App.StartMirroring = async () => { started = true; };
-  await beginSetup(noop);
-  assert.equal(started, false);
-  assert.equal(state.setupStep, 1);
-  assert.equal(state.saving, false);
-  assert.equal(state.error, 'Save failed');
-});
-
-test('onboarding connects directly without downloads or service installation', () => {
-  state.settings.firstRun = true;
-  state.setupStep = 2;
-  state.status = snapshotFixture('advertising');
-  const html = renderHTML();
-  assert.match(html, /Screen Mirroring/);
-  assert.doesNotMatch(html, /Bonjour|administrator permission|Download receiver|confirm-setup/);
-  assert.ok(buttonHTML(html, 'dismiss-first-run'));
-});
-
-test('built-in receiver startup stays cancellable', () => {
-  state.status = snapshotFixture('starting');
-  const html = renderHTML();
-  assert.match(html, /Starting the built-in receiver/);
-  assert.doesNotMatch(html, /Downloading|Allow discovery|confirm-setup/);
-  assert.doesNotMatch(buttonHTML(html, 'stop-mirroring'), /\bdisabled\b/);
+  assert.equal(saves.length, 0);
 });
 
 test('an empty PC name produces a field error instead of quietly replacing the name', async () => {
-  state.setupName = ' ';
-  await beginSetup(noop);
-  assert.match(state.fieldError, /Give this PC a name/);
   state.route = 'settings';
   state.draft.deviceName = ' ';
   assert.equal(await saveDraft(noop), false);
-  assert.equal(state.focusTarget, 'field-deviceName');
+  assert.equal(saves.length, 0);
+  assert.match(state.fieldError, /Give this PC a name/);
+  const html = renderHTML();
+  assert.match(html, /id="field-deviceName"[^>]*aria-invalid="true"/);
+  assert.match(html, /<p id="name-error" class="field-error" >Give this PC a name/);
+});
+
+test('settings save as soon as a control changes', async () => {
+  state.route = 'settings';
+  const { change } = boundHandlers();
+  change({ target: { dataset: { field: 'audioEnabled' }, type: 'checkbox', checked: false } });
+  await settle();
+  assert.equal(saves.at(-1).audioEnabled, false);
+  change({ target: { dataset: { field: 'maxFps' }, type: 'select-one', value: '60' } });
+  await settle();
+  assert.equal(saves.at(-1).maxFps, 60);
+  assert.equal(state.settings.maxFps, 60);
+  assert.equal(hasDraftChanges(), false);
+});
+
+test('the PC name saves when committed, not on every keystroke', async () => {
+  state.route = 'settings';
+  const { input, change } = boundHandlers();
+  input({ target: { id: 'field-deviceName', value: 'Office PC' } });
+  assert.equal(saves.length, 0);
+  change({ target: { dataset: { field: 'deviceName' } } });
+  await settle();
+  assert.equal(state.settings.deviceName, 'Office PC');
+});
+
+test('leaving Settings saves a pending PC-name edit', async () => {
+  state.route = 'settings';
+  setDraftField('deviceName', 'Saved PC', noop);
+  await navigate('panel', noop);
+  assert.equal(state.route, 'panel');
+  assert.equal(state.settings.deviceName, 'Saved PC');
+});
+
+test('a failed save keeps Settings open with the edit and the error', async () => {
+  state.route = 'settings';
+  setDraftField('deviceName', 'Unsaved PC', noop);
+  window.go.main.App.SaveSettings = async () => { throw new Error('Disk unavailable'); };
+  await navigate('panel', noop);
+  assert.equal(state.route, 'settings');
+  assert.equal(state.draft.deviceName, 'Unsaved PC');
+  assert.equal(state.error, 'Disk unavailable');
+  assert.match(renderHTML(), /data-app-error[\s\S]*Disk unavailable/);
 });
 
 test('waiting for video offers recovery after twelve seconds without claiming mirroring', () => {
@@ -426,10 +418,11 @@ test('waiting for video offers recovery after twelve seconds without claiming mi
   tickConnection(() => { renders++; }, 1000 + CONNECTION_WAIT_MS + 5000);
   assert.equal(renders, 1);
   const html = renderHTML();
-  assert.match(html, /video hasn't arrived/);
-  assert.ok(buttonHTML(html, 'start-mirroring'));
+  assert.match(html, /The screen hasn't arrived/);
+  assert.match(html, /data-receiver-label>Waiting for video</);
+  assert.match(buttonHTML(html, 'start-mirroring'), /Try again/);
   assert.ok(buttonHTML(html, 'stop-mirroring'));
-  assert.doesNotMatch(html, /You're mirroring|class="icon spin"/);
+  assert.doesNotMatch(html, /data-elapsed|class="icon spin"/);
 });
 
 test('a new connection resets the old wait warning', () => {
@@ -472,19 +465,17 @@ test('a paused initial snapshot never starts a slow-connection warning', async (
   tickConnection(() => { renders++; }, state.statusSince + CONNECTION_WAIT_MS * 10);
   assert.equal(renders, 0);
   assert.equal(state.connectionSlow, false);
-  assert.match(renderHTML(), /Mirroring is paused/);
+  assert.match(renderHTML(), /Unlock your iPhone to continue/);
 });
 
-test('received video is distinct from rendered video and points to display settings', () => {
+test('received video is distinct from a displayed screen', () => {
+  state.status = snapshotFixture('connecting');
+  assert.match(renderHTML(), /Waiting for the screen\./);
   state.status = { ...snapshotFixture('connecting'), videoReceived: true };
-  let html = renderHTML();
-  assert.match(html, /Opening your mirrored screen/);
-  assert.doesNotMatch(html, /You're mirroring/);
-  state.connectionSlow = true;
-  html = renderHTML();
-  assert.match(html, /Windows has not displayed it/);
-  assert.match(html, /720p at 30 fps/);
-  assert.ok(buttonHTML(html, 'picture-settings'));
+  const html = renderHTML();
+  assert.match(html, /Opening the screen\./);
+  assert.doesNotMatch(html, /data-elapsed/);
+  assert.equal(buttonHTML(html, 'show-mirrored-screen'), undefined);
 });
 
 test('the first encoded video starts a fresh display wait', () => {
@@ -513,7 +504,7 @@ test('receiver events update status without rebuilding Settings', () => {
   assert.equal(state.draft.deviceName, 'An unsaved name');
 });
 
-test('pause updates Settings indicators without disturbing edited settings', () => {
+test('pause updates status indicators without disturbing edited settings', () => {
   state.route = 'settings';
   state.draft.deviceName = 'An unsaved name';
   let options;
@@ -522,52 +513,11 @@ test('pause updates Settings indicators without disturbing edited settings', () 
   assert.equal(state.draft.deviceName, 'An unsaved name');
   const elements = {
     '[data-receiver-label]': {},
-    '[data-receiver-tone]': { dataset: {} },
+    '.titlebar [data-receiver-tone]': { dataset: {} },
   };
   refreshReceiverStatus({ querySelector: selector => elements[selector] });
   assert.equal(elements['[data-receiver-label]'].textContent, 'Paused');
-  assert.equal(elements['[data-receiver-tone]'].dataset.receiverTone, 'neutral');
-});
-
-test('navigating away with edits asks whether to keep them', () => {
-  state.route = 'settings';
-  state.draft.deviceName = 'Unsaved PC';
-  navigate('home', noop);
-  assert.equal(state.route, 'settings');
-  assert.deepEqual(state.dialog, { kind: 'unsaved', target: 'home' });
-  assert.match(renderHTML(), /Save your changes\?/);
-});
-
-test('discarding restores saved values and completes navigation', async () => {
-  state.route = 'settings';
-  state.draft.theme = 'dark';
-  navigate('home', noop);
-  await finishNavigation(false, noop);
-  assert.equal(state.route, 'home');
-  assert.equal(state.draft.theme, settingsFixture.theme);
-  assert.equal(hasDraftChanges(), false);
-});
-
-test('save-and-leave persists edits before changing pages', async () => {
-  state.route = 'settings';
-  state.draft.deviceName = 'Saved PC';
-  navigate('home', noop);
-  await finishNavigation(true, noop);
-  assert.equal(state.route, 'home');
-  assert.equal(state.settings.deviceName, 'Saved PC');
-  assert.equal(state.dialog, null);
-});
-
-test('save failures preserve edits and keep the recovery dialog open', async () => {
-  state.route = 'settings';
-  state.draft.deviceName = 'Unsaved PC';
-  window.go.main.App.SaveSettings = async () => { throw new Error('Disk unavailable'); };
-  navigate('home', noop);
-  await finishNavigation(true, noop);
-  assert.equal(state.route, 'settings');
-  assert.equal(state.dialog.kind, 'unsaved');
-  assert.equal(state.draft.deviceName, 'Unsaved PC');
-  assert.equal(state.error, 'Disk unavailable');
+  assert.equal(elements['.titlebar [data-receiver-tone]'].dataset.receiverTone, 'neutral');
 });
 
 test('background settings updates preserve only edited fields', () => {
@@ -593,45 +543,71 @@ test('generating a new pairing code does not discard unrelated edits', async () 
   assert.equal(state.settings.deviceName, settingsFixture.deviceName);
 });
 
-test('all supported settings remain reachable without the obsolete decoder toggle', () => {
+test('all supported settings remain reachable without obsolete controls', () => {
   state.route = 'settings';
-  let html = '';
-  for (const section of ['connection', 'picture', 'app']) {
-    state.settingsSection = section;
-    html += renderHTML();
-  }
-  for (const field of Object.keys(settingsFixture).filter(key => !['firstRun', 'pinCode', 'hardwareDecode'].includes(key))) {
+  const html = renderHTML();
+  const removed = ['firstRun', 'pinCode', 'hardwareDecode', 'startMinimized', 'alwaysOnTop'];
+  for (const field of Object.keys(settingsFixture).filter(key => !removed.includes(key))) {
     assert.match(html, new RegExp(`data-field="${field}"`), `missing ${field}`);
   }
-  assert.match(html, /Windows video decoder/);
-  assert.doesNotMatch(html, /data-field="hardwareDecode"/);
+  for (const field of removed) assert.doesNotMatch(html, new RegExp(`data-field="${field}"`));
+  const advanced = html.slice(html.indexOf('data-disclosure="advanced"'), html.indexOf('data-disclosure="about"'));
+  assert.match(advanced, /data-field="h265"/);
+});
+
+test('capture folder settings show defaults and save chosen paths immediately', async () => {
+  state.route = 'settings';
+  let html = renderHTML();
+  assert.match(html, /Pictures\\MirrorMe/);
+  assert.match(html, /Videos\\MirrorMe/);
+  assert.equal(buttonHTML(html, 'reset-capture-folder'), undefined);
+  window.go.main.App.ChooseScreenshotsFolder = async () => 'C:\\Captures\\Screenshots';
+  await chooseCaptureFolder('screenshotsFolder', noop);
+  assert.equal(saves.at(-1).screenshotsFolder, 'C:\\Captures\\Screenshots');
+  assert.equal(state.settings.screenshotsFolder, 'C:\\Captures\\Screenshots');
+  assert.equal(hasDraftChanges(), false);
+  html = renderHTML();
+  assert.match(html, /C:\\Captures\\Screenshots/);
+  assert.match(buttonHTML(html, 'reset-capture-folder'), /data-field="screenshotsFolder"/);
+  await resetCaptureFolder('screenshotsFolder', noop);
+  assert.equal(state.settings.screenshotsFolder, '');
 });
 
 test('advanced controls start collapsed and remember an opened disclosure', () => {
   state.route = 'settings';
-  let html = renderHTML();
-  assert.doesNotMatch(html.match(/<details[^>]*data-disclosure="advanced-connection"[^>]*>/)[0], /\bopen\b/);
-  state.details['advanced-connection'] = true;
-  html = renderHTML();
-  assert.match(html.match(/<details[^>]*data-disclosure="advanced-connection"[^>]*>/)[0], /\bopen\b/);
+  const details = () => renderHTML().match(/<details[^>]*data-disclosure="advanced"[^>]*>/)[0];
+  assert.doesNotMatch(details(), /\bopen\b/);
+  const { toggle } = boundHandlers();
+  toggle({ target: { dataset: { disclosure: 'advanced' }, open: true } });
+  assert.match(details(), /\bopen\b/);
 });
 
-test('new pairing-code controls appear immediately when the draft enables pairing', () => {
+test('the pairing-code row appears as soon as codes are turned on', async () => {
   state.route = 'settings';
+  window.go.main.App.SaveSettings = async next => ({ ...next, pinCode: next.requirePin ? '4821' : '' });
   setDraftField('requirePin', true, noop);
-  const html = renderHTML();
-  assert.match(html, /A code will be created when you save/);
+  let html = renderHTML();
+  assert.match(html, /class="setting-row pin-row"/);
   assert.match(buttonHTML(html, 'regenerate-pin'), /\bdisabled\b/);
-  revertDraft(noop);
-  assert.doesNotMatch(renderHTML(), /A code will be created when you save/);
+  await saveDraft(noop);
+  html = renderHTML();
+  assert.match(html, /<output class="pin-code" aria-label="Current pairing code">4821</);
+  assert.doesNotMatch(buttonHTML(html, 'regenerate-pin'), /\bdisabled\b/);
+  state.route = 'panel';
+  state.status = snapshotFixture('advertising');
+  assert.match(renderHTML(), /aria-label="Pairing code">4821</);
 });
 
-test('text fields and switches have explicit, separate accessible names and descriptions', () => {
+test('text fields, switches, and icon buttons have accessible names', () => {
   state.route = 'settings';
-  const html = renderHTML();
-  assert.match(html, /<label for="field-deviceName">PC name<\/label>/);
-  assert.match(html, /aria-labelledby="label-requirePin" aria-describedby="hint-requirePin"/);
-  assert.match(html, /aria-selected="true" aria-controls="panel-connection"/);
+  let html = renderHTML();
+  assert.match(html, /<label class="setting-label" for="field-deviceName">PC name<\/label>/);
+  assert.match(html, /role="switch" id="field-requirePin" data-field="requirePin"\s+aria-labelledby="label-requirePin"/);
+  assert.match(html, /aria-labelledby="label-verboseLogging" aria-describedby="hint-verboseLogging"/);
+  assert.match(html, /id="window-back"[^>]*aria-label="Back"/);
+  state.route = 'panel';
+  html = renderHTML();
+  assert.match(html, /id="window-hide"[^>]*aria-label="Close"/);
 });
 
 test('light, dark, and system theme selection use the same design-system attribute', () => {
@@ -653,26 +629,27 @@ test('event delegation is registered once, even after repeated renders', () => {
   assert.equal(registrations.filter(([name]) => name === 'click').length, 1);
 });
 
-test('the native-style keyboard shortcuts open Settings and the connection guide', () => {
-  let keydown;
-  bindShortcuts({ addEventListener: (_, handler) => { keydown = handler; } }, noop);
-  let prevented = false;
-  keydown({ key: ',', ctrlKey: true, preventDefault: () => { prevented = true; } });
+test('Ctrl+, opens Settings and Escape backs out one step at a time', () => {
+  const press = shortcuts();
+  assert.equal(press({ key: ',', ctrlKey: true }), true);
   assert.equal(state.route, 'settings');
-  assert.equal(prevented, true);
-  keydown({ key: 'F1', preventDefault: noop });
-  assert.equal(state.dialog.kind, 'guide');
+  assert.equal(press({ key: 'Escape' }), true);
+  assert.equal(state.route, 'panel');
+  assert.equal(hides, 0);
+  press({ key: 'Escape' });
+  assert.equal(hides, 1);
 });
 
-test('desktop shortcuts never open the browser Save Page or Help commands', () => {
-  let keydown;
-  bindShortcuts({ addEventListener: (_, handler) => { keydown = handler; } }, noop);
-  let prevented = 0;
-  keydown({ key: 's', ctrlKey: true, preventDefault: () => { prevented++; } });
-  state.dialog = { kind: 'guide' };
-  keydown({ key: 'F1', preventDefault: () => { prevented++; } });
-  assert.equal(prevented, 2);
-  assert.equal(state.dialog.kind, 'guide');
+test('Escape cancels a rename without saving it or hiding the window', () => {
+  state.settings.firstRun = true;
+  state.draft.firstRun = true;
+  startRename(noop);
+  setDraftField('deviceName', 'Abandoned name', noop);
+  shortcuts()({ key: 'Escape' });
+  assert.equal(state.renaming, false);
+  assert.equal(state.draft.deviceName, settingsFixture.deviceName);
+  assert.equal(saves.length, 0);
+  assert.equal(hides, 0);
 });
 
 test('theme previews also restore the native window to the Windows preference', () => {
@@ -685,70 +662,52 @@ test('theme previews also restore the native window to the Windows preference', 
   assert.deepEqual(calls, ['dark', 'system']);
 });
 
-test('clipboard and external-link failures are surfaced rather than swallowed', async () => {
-  window.runtime.ClipboardSetText = async () => false;
-  await copyDeviceName(noop);
-  assert.match(state.error, /could not copy/);
-  assert.equal(state.toasts.length, 0);
+test('external-link failures are surfaced rather than swallowed', async () => {
   window.go.main.App.OpenExternalURL = async () => { throw new Error('Browser unavailable'); };
   await openExternalURL('https://wails.io', noop);
   assert.equal(state.error, 'Browser unavailable');
+  state.route = 'settings';
+  assert.match(renderHTML(), /data-app-error[\s\S]*Browser unavailable/);
 });
 
-test('names and logging warnings are rendered as text, not markup', () => {
+test('names, errors, and logging warnings are rendered as text, not markup', () => {
   state.settings.deviceName = '<preview> & "name"';
+  state.status = snapshotFixture('advertising');
   let html = renderHTML();
   assert.match(html, /&lt;preview&gt; &amp; &quot;name&quot;/);
+  state.status = { status: 'mirroring', deviceName: '<phone>' };
+  assert.match(renderHTML(), /&lt;phone&gt;/);
+  state.status = { status: 'error', lastError: '<failure>' };
+  assert.match(renderHTML(), /&lt;failure&gt;/);
   state.route = 'settings';
   state.logWarning = '<diagnostic>';
   html = renderHTML();
   assert.match(html, /&lt;diagnostic&gt;/);
-  assert.doesNotMatch(html, /<preview>|<diagnostic>/);
+  assert.doesNotMatch(html, /<preview>|<diagnostic>|<phone>|<failure>/);
 });
 
-test('connection details are absent and opt-in logging remains in Settings App', () => {
-  for (const status of ['stopped', 'starting', 'advertising', 'connecting', 'mirroring', 'paused', 'error']) {
-    state.status = { status, backend: 'native' };
-    for (const route of ['home', 'settings', 'about']) {
-      state.route = route;
-      assert.doesNotMatch(renderHTML(), /Connection details|connection-details|data-diagnostic|copy-diagnostics|activity-list|Copy details|home-hint/);
-    }
-  }
-  state.route = 'about';
-  assert.doesNotMatch(renderHTML(), /data-disclosure=".*-details"|activity-list|Copy details/);
+test('opt-in detailed logging lives in Advanced and is off by default', () => {
   state.route = 'settings';
-  state.settingsSection = 'app';
-  state.logsFolder = 'local-logs';
   const html = renderHTML();
-  assert.match(html, /Troubleshooting/);
-  assert.match(html, /field-verboseLogging/);
-  assert.doesNotMatch(html.match(/<input[^>]+id="field-verboseLogging"[^>]*>/)[0], /\bchecked\b/);
-  assert.match(html, /local-logs/);
-  assert.ok(buttonHTML(html, 'open-logs-folder'));
-  assert.ok(buttonHTML(html, 'copy-logs-path'));
+  const advanced = html.slice(html.indexOf('data-disclosure="advanced"'), html.indexOf('data-disclosure="about"'));
+  assert.doesNotMatch(advanced.match(/<input[^>]+id="field-verboseLogging"[^>]*>/)[0], /\bchecked\b/);
+  assert.ok(buttonHTML(advanced, 'open-logs-folder'));
+  assert.doesNotMatch(html, /copy-logs-path|Copy details/);
 });
 
 test('logging warnings preserve edited Settings and do not change mirroring state', async () => {
   state.route = 'settings';
-  state.settingsSection = 'app';
   state.status = { status: 'mirroring' };
-  setDraftField('verboseLogging', true, noop);
-  const draft = { ...state.draft };
+  state.draft.deviceName = 'Typing a name';
   let options;
   receiveLogWarning('Disk unavailable', value => { options = value; });
   assert.deepEqual(options, { statusOnly: true });
-  assert.deepEqual(state.draft, draft);
+  assert.equal(state.draft.deviceName, 'Typing a name');
   assert.equal(state.status.status, 'mirroring');
-  assert.match(renderHTML(), /Disk unavailable/);
-  await saveDraft(noop);
+  assert.match(renderHTML(), /data-log-warning role="alert" class="field-error" >Disk unavailable/);
+  await changeSetting('verboseLogging', true, noop);
   assert.equal(state.settings.verboseLogging, true);
   window.go.main.App.OpenLogsFolder = async () => { throw new Error('Folder unavailable'); };
   await openLogsFolder(noop);
   assert.equal(state.error, 'Folder unavailable');
-});
-
-test('the About page explains one tray icon without an extra desktop receiver UI', () => {
-  state.route = 'about';
-  assert.match(renderHTML(), /One app, one tray icon/);
-  assert.doesNotMatch(renderHTML(), /Two tray icons are normal/);
 });

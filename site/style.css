@@ -35,7 +35,7 @@ h1 { font-size: clamp(2rem, 3.5vw, 3rem); line-height: 1.15; font-weight: 600; l
 .demo-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); padding: var(--space-5); border-bottom: var(--border-thin) solid var(--border); }
 .demo-heading h2 { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: -.015em; }
 .screenshot-label { color: var(--text-muted); font-size: .6875rem; }
-.preview-desk { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); align-items: start; gap: var(--space-5); padding: var(--space-5); background: var(--bg); }
+.preview-desk { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 260px); justify-content: center; align-items: start; gap: var(--space-5); padding: var(--space-5); background: var(--bg); }
 .app-panel, .video-panel { min-width: 0; }
 .window-label { margin-bottom: var(--space-3); font-size: .75rem; line-height: 1.5; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app-frame { background: var(--surface); border: var(--border-thin) solid var(--border); border-radius: var(--radius-sharp); overflow: hidden; box-shadow: var(--shadow-medium); }
@@ -74,7 +74,7 @@ h1 { font-size: clamp(2rem, 3.5vw, 3rem); line-height: 1.15; font-weight: 600; l
 .skip-link:focus { transform: none; }
 :focus-visible { outline: 2px solid var(--focus-color); outline-offset: 3px; }
 @media (max-width: 767px) {
-  .preview-desk { grid-template-columns: minmax(0, 1fr); }
+  .preview-desk { grid-template-columns: minmax(0, 380px); }
   .video-panel { display: none; }
 }
 @media (max-width: 700px) {

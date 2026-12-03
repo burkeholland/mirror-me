@@ -8,6 +8,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
 //go:embed all:frontend/dist
@@ -27,10 +28,9 @@ func main() {
 	// in exactly one place avoids the two settings ever disagreeing.
 	err := wails.Run(&options.App{
 		Title:             "MirrorMe",
-		Width:             1040,
-		Height:            760,
-		MinWidth:          760,
-		MinHeight:         560,
+		Width:             380,
+		Height:            520,
+		DisableResize:     true,
 		Frameless:         true,
 		StartHidden:       true,
 		HideWindowOnClose: true,
@@ -39,9 +39,12 @@ func main() {
 			UniqueId: "ca0a7802-6cdf-4b36-9b16-b07c2d2343a1",
 			OnSecondInstanceLaunch: func(data options.SecondInstanceData) {
 				if !isStartupLaunch(data.Args) {
-					app.ShowWindow()
+					app.ShowPanel()
 				}
 			},
+		},
+		Windows: &windows.Options{
+			WindowClassName: mainWindowClass,
 		},
 		AssetServer: &assetserver.Options{
 			Assets: assets,

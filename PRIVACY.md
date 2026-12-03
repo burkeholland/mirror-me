@@ -16,15 +16,15 @@ visible on your phone. Anyone who can see or hear your PC can see or hear
 that content. Stop Screen Mirroring on the iPhone or stop receiving in
 MirrorMe to end the session.
 
-When you choose **Cast desktop > Share primary display**, MirrorMe captures
+When you choose **Cast this PC to a TV… > Start casting**, MirrorMe captures
 your Windows primary display in memory and sends encrypted screen video to
 the selected AirPlay target on your local network. This includes notifications
 and any personal information visible on that display. This sender preview does
 not capture desktop audio or record to disk. Discovery and target selection
 alone do not start capture.
 
-Anyone watching the target display can see the shared desktop. **Stop sharing**,
-the tray's **Stop sharing desktop**, or Quit ends capture. Closing the control
+Anyone watching the target display can see the shared desktop. **Stop casting**
+(in the cast window, the panel, or the tray menu) or Quit ends capture. Closing the control
 window keeps sharing in the tray. Desktop sharing does not start automatically
 or reconnect automatically after a failure.
 
@@ -38,7 +38,7 @@ on that network may see the advertised receiver.
 Use a trusted private network and enable the optional pairing PIN when
 appropriate. MirrorMe does not require an Apple account or a publisher
 account.
-Opening Cast desktop also browses local AirPlay service advertisements to list
+Opening the cast window also browses local AirPlay service advertisements to list
 targets. Their names and network addresses are shown locally, not uploaded.
 
 ## Files on your PC

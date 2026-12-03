@@ -66,12 +66,16 @@ export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
 }
 
-export function ShowAboutPage() {
-  return window['go']['main']['App']['ShowAboutPage']();
+export function ShowCastPage() {
+  return window['go']['main']['App']['ShowCastPage']();
 }
 
 export function ShowMirroredScreen() {
   return window['go']['main']['App']['ShowMirroredScreen']();
+}
+
+export function ShowPanel() {
+  return window['go']['main']['App']['ShowPanel']();
 }
 
 export function ShowSettingsPage() {

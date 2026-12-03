@@ -34,9 +34,11 @@ export function RegeneratePinCode():Promise<main.Config>;
 
 export function SaveSettings(arg1:main.Config):Promise<main.Config>;
 
-export function ShowAboutPage():Promise<void>;
+export function ShowCastPage():Promise<void>;
 
 export function ShowMirroredScreen():Promise<boolean>;
+
+export function ShowPanel():Promise<void>;
 
 export function ShowSettingsPage():Promise<void>;
 

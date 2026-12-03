@@ -1,8 +1,8 @@
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, Cast, Check, ChevronDown, CircleAlert,
   CircleHelp, Copy, Info, LoaderCircle, Maximize2, Minus, Monitor, MonitorPlay,
-  Play, RefreshCw, Settings2, ShieldCheck, Smartphone, Square, Volume2,
-  VolumeX, Wifi, X,
+  Pencil, Play, Power, RefreshCw, Settings2, ShieldCheck, Smartphone, Square, Volume2,
+  Tv, VolumeX, Wifi, X,
 } from 'lucide';
 import { escAttr } from './format.js';
 
@@ -11,8 +11,8 @@ const icons = {
   cast: Cast, check: Check, chevron: ChevronDown, alert: CircleAlert,
   help: CircleHelp, copy: Copy, info: Info, loader: LoaderCircle, expand: Maximize2,
   minus: Minus, monitor: Monitor, 'monitor-play': MonitorPlay,
-  play: Play, refresh: RefreshCw, settings: Settings2, shield: ShieldCheck,
-  phone: Smartphone, square: Square, volume: Volume2, muted: VolumeX, wifi: Wifi, close: X,
+  pencil: Pencil, play: Play, power: Power, refresh: RefreshCw, settings: Settings2, shield: ShieldCheck,
+  phone: Smartphone, square: Square, tv: Tv, volume: Volume2, muted: VolumeX, wifi: Wifi, close: X,
 };
 
 export function icon(name, className = '') {

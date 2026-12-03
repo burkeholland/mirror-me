@@ -1,13 +1,11 @@
 import {
   GetSettings, SaveSettings, RegeneratePinCode, GetStatus, StartMirroring,
   StopMirroring, ShowMirroredScreen, GetVersion,
-  GetSettingsFolder, OpenSettingsFolder, GetLogsFolder, OpenLogsFolder, OpenExternalURL, Quit,
+  GetSettingsFolder, GetLogsFolder, OpenLogsFolder, OpenExternalURL, Quit,
   ChooseScreenshotsFolder, ChooseVideosFolder,
   GetCastStatus, DiscoverCastTargets, StartDesktopCast, SubmitCastPIN, StopDesktopCast, ForgetCastTarget,
 } from '../wailsjs/go/main/App';
-import {
-  WindowToggleMaximise, WindowIsMaximised, WindowMinimise, WindowHide, ClipboardSetText,
-} from '../wailsjs/runtime/runtime';
+import { WindowHide } from '../wailsjs/runtime/runtime';
 import { friendlyErrorMessage, MAX_PC_NAME_BYTES } from './format.js';
 
 export const CONNECTION_WAIT_MS = 12000;
@@ -21,14 +19,10 @@ export const state = {
   status: { status: 'stopped' },
   statusSince: 0,
   connectionSlow: false,
-  route: 'home',
-  settingsSection: 'connection',
-  setupStep: 1,
-  setupName: '',
+  route: 'panel',
+  renaming: false,
   details: {},
   scrollPositions: {},
-  dialog: null,
-  returnFocus: '',
   focusTarget: '',
   toasts: [],
   error: '',
@@ -37,7 +31,6 @@ export const state = {
   saving: false,
   busy: false,
   busyAction: '',
-  maximised: false,
   cast: { revision: 0, status: 'stopped', available: false, targets: [] },
   castSelected: '',
   castPin: '',
@@ -74,7 +67,6 @@ function acceptSettings(settings, preserveDraft = true) {
   state.settings = settings;
   state.logWarning = settings.logWarning || '';
   state.draft = { ...clone(settings), ...edits };
-  state.setupName = state.draft.deviceName;
 }
 
 function acceptSnapshot(snapshot) {
@@ -118,18 +110,15 @@ export async function load(render) {
   clearError();
   render();
   try {
-    const [settings, version, status, settingsFolder, logsFolder, maximised, cast] = await Promise.all([
-      GetSettings(), GetVersion(), GetStatus(), GetSettingsFolder(), GetLogsFolder(), WindowIsMaximised(),
-      GetCastStatus(),
+    const [settings, version, status, settingsFolder, logsFolder, cast] = await Promise.all([
+      GetSettings(), GetVersion(), GetStatus(), GetSettingsFolder(), GetLogsFolder(), GetCastStatus(),
     ]);
     if (settingsEventRevision === settingsRevisionAtLoad) acceptSettings(settings);
     if (engineEventRevision === engineRevisionAtLoad) acceptSnapshot(status);
     state.version = version;
     state.settingsFolder = settingsFolder;
     state.logsFolder = logsFolder;
-    state.maximised = maximised;
     acceptCastSnapshot(cast);
-    state.setupName = state.draft.deviceName;
     state.error = state.settings.loadError || '';
   } catch (error) {
     state.error = friendlyErrorMessage(error);
@@ -214,7 +203,9 @@ export function receiveEngineEvent(event, render) {
   if (event.Snapshot) acceptSnapshot(event.Snapshot);
   // In Settings, update the receiver indicator without interrupting typing,
   // keyboard focus, or an open native select menu.
-  render({ statusOnly: state.route !== 'home' || !changed });
+  render({ statusOnly: state.route !== 'panel' || !changed });
+  // A first connection is proof the setup worked; the intro has done its job.
+  if (state.status.status === 'mirroring' && state.settings?.firstRun) dismissFirstRun(render, false);
 }
 
 export function receiveSettingsUpdate(settings, render) {
@@ -232,51 +223,20 @@ export function tickConnection(render, now = Date.now()) {
   if (state.status.status === 'connecting' && !state.connectionSlow
     && state.statusSince && now - state.statusSince >= CONNECTION_WAIT_MS) {
     state.connectionSlow = true;
-    render({ statusOnly: state.route !== 'home' });
+    render({ statusOnly: state.route !== 'panel' });
   }
 }
 
-export function openDialog(kind, render, target = '') {
-  if (kind === 'guide' && !state.settings) {
-    pushToast(state.loading ? 'MirrorMe is still opening.' : 'Choose Try again to load your settings before opening the guide.', 'info', render);
-    return;
+export async function navigate(route, render) {
+  if (!['panel', 'cast', 'settings'].includes(route)) route = 'panel';
+  if (hasDraftChanges() && !await saveDraft(render)) return;
+  state.renaming = false;
+  if (state.route !== route) {
+    state.route = route;
+    state.focusTarget = 'page-title';
+    render();
   }
-  state.dialog = { kind, target };
-  state.returnFocus = globalThis.document?.activeElement?.id || '';
-  state.focusTarget = kind === 'unsaved' ? 'dialog-cancel' : 'dialog-close';
-  render();
-}
-
-export function closeDialog(render) {
-  if (state.saving) return;
-  state.dialog = null;
-  state.focusTarget = state.returnFocus;
-  state.returnFocus = '';
-  render();
-}
-
-export function navigate(route, render) {
-  if (state.route === route) return;
-  if (hasDraftChanges()) {
-    openDialog('unsaved', render, route);
-    return;
-  }
-  state.route = route;
-  state.dialog = null;
-  state.focusTarget = 'page-title';
-  render();
   if (route === 'cast') enterCast(render);
-}
-
-export function selectSettingsSection(section, render) {
-  state.settingsSection = section;
-  state.focusTarget = `tab-${section}`;
-  render();
-}
-
-export function openPictureSettings(render) {
-  state.settingsSection = 'picture';
-  navigate('settings', render);
 }
 
 export function setDraftField(field, value, render) {
@@ -287,7 +247,6 @@ export function setDraftField(field, value, render) {
 }
 
 export function revertDraft(render) {
-  if (state.saving) return;
   clearError();
   acceptSettings(state.settings, false);
   render();
@@ -309,30 +268,63 @@ function validateName(name) {
   return true;
 }
 
+let pendingSave = null;
+
+// Settings save as soon as they change; there is no Save button. Saves are
+// serialized, and edits made while one is in flight are saved right after it.
 export async function saveDraft(render) {
-  if (state.saving) return false;
+  if (pendingSave) {
+    await pendingSave;
+    if (pendingSave) return saveDraft(render);
+  }
   if (!hasDraftChanges()) return true;
   clearError();
   if (!validateName(state.draft.deviceName)) {
-    state.settingsSection = 'connection';
-    state.focusTarget = state.settings.firstRun && state.route === 'home' ? 'setup-name' : 'field-deviceName';
-    render();
+    render({ fieldOnly: true });
     return false;
   }
   state.saving = true;
+  let saved = false;
+  pendingSave = (async () => {
+    try {
+      acceptSettings(await SaveSettings(clone(state.draft)));
+      saved = true;
+    } catch (error) {
+      state.error = friendlyErrorMessage(error);
+    } finally {
+      state.saving = false;
+      pendingSave = null;
+    }
+  })();
+  await pendingSave;
   render();
-  try {
-    const saved = await SaveSettings(clone(state.draft));
-    acceptSettings(saved, false);
-    pushToast('Settings saved', 'success', render);
-    return true;
-  } catch (error) {
-    state.error = friendlyErrorMessage(error);
-    return false;
-  } finally {
-    state.saving = false;
+  if (saved && hasDraftChanges()) return saveDraft(render);
+  return saved;
+}
+
+export function changeSetting(field, value, render) {
+  if (!state.draft) return Promise.resolve(false);
+  clearError();
+  state.draft = { ...state.draft, [field]: value };
+  return saveDraft(render);
+}
+
+export function startRename(render) {
+  state.renaming = true;
+  state.focusTarget = 'field-deviceName';
+  render();
+}
+
+export async function finishRename(render) {
+  if (await saveDraft(render)) {
+    state.renaming = false;
     render();
   }
+}
+
+export function cancelRename(render) {
+  state.renaming = false;
+  revertDraft(render);
 }
 
 export async function chooseCaptureFolder(field, render) {
@@ -340,27 +332,14 @@ export async function chooseCaptureFolder(field, render) {
   try {
     const choose = field === 'screenshotsFolder' ? ChooseScreenshotsFolder : ChooseVideosFolder;
     const folder = await choose();
-    if (folder) setDraftField(field, folder, render);
+    if (folder) await changeSetting(field, folder, render);
   } catch (error) {
     setError(error, render);
   }
 }
 
 export function resetCaptureFolder(field, render) {
-  setDraftField(field, '', render);
-}
-
-export async function finishNavigation(save, render) {
-  const target = state.dialog?.target;
-  if (!target || state.saving) return;
-  if (save && !await saveDraft(render)) return;
-  if (!save) revertDraft(() => {});
-  state.dialog = null;
-  state.returnFocus = '';
-  state.route = target;
-  state.focusTarget = 'page-title';
-  render();
-  if (target === 'cast') enterCast(render);
+  return changeSetting(field, '', render);
 }
 
 export async function regeneratePin(render) {
@@ -370,7 +349,6 @@ export async function regeneratePin(render) {
   render();
   try {
     acceptSettings(await RegeneratePinCode());
-    pushToast('New pairing code generated', 'success', render);
   } catch (error) {
     state.error = friendlyErrorMessage(error);
   } finally {
@@ -379,46 +357,26 @@ export async function regeneratePin(render) {
   }
 }
 
-export async function beginSetup(render) {
-  if (state.saving || state.busy) return;
-  clearError();
-  if (!validateName(state.setupName)) {
-    state.focusTarget = 'setup-name';
-    render();
-    return;
-  }
-  state.saving = true;
-  render();
-  try {
-    const saved = await SaveSettings({ ...clone(state.settings), deviceName: state.setupName.trim() });
-    acceptSettings(saved, false);
-    state.setupName = saved.deviceName;
-    state.setupStep = 2;
-    state.focusTarget = 'page-title';
-  } catch (error) {
-    state.error = friendlyErrorMessage(error);
-    return;
-  } finally {
-    state.saving = false;
-    render();
-  }
-  if (['stopped', 'error'].includes(state.status.status)) await startMirroring(render);
-}
-
-export async function dismissFirstRun(render) {
-  if (state.saving) return;
+// Got it ends the intro. MirrorMe keeps running by the clock, so the window
+// hides; receiving has been running since launch.
+export async function dismissFirstRun(render, hide = true) {
+  if (state.saving || !state.settings?.firstRun) return;
+  if (state.renaming && !await saveDraft(render)) return;
   clearError();
   state.saving = true;
+  state.renaming = false;
   render();
   try {
     acceptSettings(await SaveSettings({ ...clone(state.settings), firstRun: false }), false);
     state.focusTarget = 'page-title';
   } catch (error) {
     state.error = friendlyErrorMessage(error);
+    hide = false;
   } finally {
     state.saving = false;
     render();
   }
+  if (hide) WindowHide();
 }
 
 async function receiverCommand(action, command, render) {
@@ -457,50 +415,15 @@ export async function showMirroredScreen(render) {
   }
 }
 
-export async function openSettingsFolder(render) {
-  try { await OpenSettingsFolder(); } catch (error) { setError(error, render); }
-}
-
 export async function openLogsFolder(render) {
   try { await OpenLogsFolder(); } catch (error) { setError(error, render); }
 }
-
-async function copyText(text, message, render) {
-  try {
-    if (!await ClipboardSetText(text)) throw new Error('Windows could not copy to the clipboard. Try again.');
-    pushToast(message, 'success', render);
-  } catch (error) {
-    setError(error, render);
-  }
-}
-
-export const copySettingsFolder = render => copyText(state.settingsFolder, 'Settings path copied', render);
-export const copyDeviceName = render => copyText(state.settings.deviceName, 'PC name copied', render);
-export const copyLogsPath = render => copyText(state.logsFolder, 'Logs path copied', render);
 
 export async function openExternalURL(url, render) {
   try { await OpenExternalURL(url); } catch (error) { setError(error, render); }
 }
 
-export function minimiseWindow() { WindowMinimise(); }
 export function hideWindow() { WindowHide(); }
-
-export async function syncWindowState(render) {
-  try {
-    const maximised = await WindowIsMaximised();
-    if (state.maximised !== maximised) {
-      state.maximised = maximised;
-      render({ windowOnly: true });
-    }
-  } catch (error) {
-    setError(error, render);
-  }
-}
-
-export function toggleMaximiseWindow(render) {
-  WindowToggleMaximise();
-  setTimeout(() => syncWindowState(render), 100);
-}
 
 export async function quitApp(render) {
   try { await Quit(); } catch (error) { setError(error, render); }

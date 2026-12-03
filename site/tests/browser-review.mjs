@@ -102,7 +102,7 @@ try {
         previewTopDifference: Math.abs(appBox.top - phoneBox.top),
         previewGap: phoneBox.left - appBox.right,
         phoneRatio: visible(phone) ? screenBox.width / screenBox.height : null,
-        fullWidthDifference: desk.clientWidth - parseFloat(deskStyle.paddingLeft) - parseFloat(deskStyle.paddingRight) - appBox.width,
+        fullWidthDifference: Math.min(380, desk.clientWidth - parseFloat(deskStyle.paddingLeft) - parseFloat(deskStyle.paddingRight)) - appBox.width,
         overflow: document.documentElement.scrollWidth > innerWidth,
         clipped: [...document.querySelectorAll('button, img, h1')].filter(visible).filter(e => {
           const box = e.getBoundingClientRect(); return box.left < -1 || box.right > innerWidth + 1;
@@ -124,7 +124,7 @@ try {
     assert.equal(data.controls, 0, `${name}: the preview must be static`);
     assert.equal(data.removed, 0, `${name}: removed sections remain absent`);
     assert.equal(data.image, `./assets/app-${data.mode}.png`);
-    assert.ok(Math.abs(data.ratio - 1040 / 760) < 0.01, `${name}: screenshot proportions`);
+    assert.ok(Math.abs(data.ratio - 380 / 520) < 0.01, `${name}: screenshot proportions`);
     assert.ok(data.alt.length > 0);
     assert.doesNotMatch(data.text, /ux\s*play|About this preview|Sample image/i);
     assert.match(data.text, /17\.9 MB executable/);
@@ -143,7 +143,7 @@ try {
       assert.ok(Math.abs(data.phoneRatio - 0.5) < 0.01, `${name}: preserve the iPhone screen proportions`);
     } else {
       assert.equal(data.phoneVisible, false, `${name}: hide the iPhone on small screens`);
-      assert.ok(Math.abs(data.fullWidthDifference) < 1, `${name}: app uses the full preview width`);
+      assert.ok(Math.abs(data.fullWidthDifference) < 1, `${name}: app uses the full preview width, up to its real size`);
     }
     delete data.text;
     results.push({ name, ...data });

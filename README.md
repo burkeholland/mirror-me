@@ -1,14 +1,14 @@
 # MirrorMe
 
 An open-source Windows preview for receiving your iPhone's screen over
-AirPlay, with a separate **Cast desktop** workspace for sending your Windows
+AirPlay, with a **Cast this PC to a TV** window for sending your Windows
 primary display to an Apple TV or another screen-capable AirPlay target.
 No cable, Apple account, or companion iPhone app is required.
 
 MirrorMe is a native Windows 11 app (Go + [Wails v2](https://wails.io), the
 same stack as [burkeholland/resize-me](https://github.com/burkeholland/resize-me))
-with a fluent, WinUI-3-style interface, a system tray icon, dark/light theming,
-and a settings experience that feels at home next to the rest of Windows.
+that lives in the system tray. Click its icon by the clock for a small panel
+that shows where things stand and the one next step.
 
 **Preview status:** the linked 0.2.4 download remains an unsigned Windows x64
 preview. The current source build adds desktop casting and is being prepared
@@ -25,7 +25,7 @@ for receiving still remains open.
 
 ![MirrorMe discovering AirPlay targets for desktop casting](store-assets/screenshots/desktop-casting-discovery.png)
 
-The current **0.2.8 source build** has a built-in receiver. It uses Windows
+The current **0.2.9 source build** has a built-in receiver. It uses Windows
 media and discovery APIs and statically linked protocol/audio libraries:
 no UxPlay executable, GStreamer bundle, Bonjour installation, or receiver
 download is needed. It is not a clean-room AirPlay implementation.
@@ -40,19 +40,18 @@ The old external-receiver preview remains retired.
 
 ## Features in the current source build
 
-- **Cast desktop** — discover local AirPlay targets, select a display,
-  and explicitly share your primary Windows screen. Apple TV PIN pairing is
+- **Cast this PC to a TV** — open it from the tray menu, pick an AirPlay
+  target, and explicitly share your primary Windows screen. Apple TV PIN pairing is
   supported, with credentials encrypted for your Windows account. Sharing has
   its own status, cancellation, and tray Stop action, independent of receiving.
-  This initial sender is video-only at 30 fps; audio-only targets are listed but
-  cannot be selected. It uses a bundled, self-contained WinPlay-based helper.
+  This initial sender is video-only at 30 fps; audio-only targets are not listed. It uses a bundled, self-contained WinPlay-based helper.
   The app explains the exact AirPlay Receiver settings when a Mac rejects access.
 - **Wireless AirPlay mirroring** — your iPhone finds MirrorMe over your local
   Wi-Fi network exactly like it finds an Apple TV; no pairing app or cable
   required.
-- **A focused Mirror workspace** — one connection view, the PC name your
-  iPhone sees, and the right action for the current state. Optional logging
-  is in **Settings > App > Troubleshooting**.
+- **A tray panel** — the PC name your iPhone sees, the current state, and the
+  one action that fits it. The panel opens next to the tray icon and closes
+  when you click elsewhere. Optional logging is in **Settings > Advanced**.
 - **A separate, branded video window** — the control window manages receiving
   and settings; your iPhone appears in **MirrorMe - iPhone screen**, with the
   MirrorMe icon. Video is not embedded in the controls page.
@@ -67,34 +66,28 @@ The old external-receiver preview remains retired.
   recordings save a video-only H.264 MP4. Each capture gets its own
   millisecond-stamped file name, so rapid captures never overwrite each other.
   Choose separate destinations in
-  **Settings > App > Capture folders** (defaults: `Pictures\MirrorMe` and
+  **Settings > Advanced** (defaults: `Pictures\MirrorMe` and
   `Videos\MirrorMe`). Recording stops if the phone rotates or the session ends.
-- **A short, two-step welcome** — name this PC, then connect your iPhone.
-  Receiving starts when you continue, not before first-run setup.
+- **A one-screen welcome** — shows the PC name (with a rename button) and the
+  three steps to connect. Receiving is already on, so the iPhone can find
+  the PC right away.
 - **Useful connection recovery** — phone detection, encoded-video arrival,
   and displayed frames are distinct. Only a real video sink's rendered-frame
   count starts the mirroring timer. A slow connection explains whether video
   has not arrived or Windows has not displayed it, with relevant recovery
   actions. Decoder/display errors are surfaced rather than hidden.
-- **Full settings control**, grouped into Connection, Picture & sound, and
-  App. Advanced options expand when needed. Changes remain a draft until
-  you **Save changes** or **Revert**:
-  - **Device** — the name your iPhone sees in its Screen Mirroring list.
-  - **Streaming quality** — resolution (Auto / 720p / 1080p / 4K), max frame
-    rate, audio playback, and optional H.265/HEVC when Windows has a compatible
-    decoder. This native preview uses software video decoding, not GPU decoding.
-  - **Connection & security** — prefer the newest connection over rejecting
-    a second device, an inactivity auto-disconnect timer, and an optional
-    **4-digit PIN** (generated with `crypto/rand`) required before an iPhone
-    can connect.
-  - **App behavior** — launch at Windows startup, start minimized to the
-    tray, auto-start mirroring on launch, always-on-top, and light / dark /
-    match-Windows theming.
-- **System tray integration** — start/stop mirroring, jump to Settings or
-  About, or quit, all from the tray icon; closing the window keeps MirrorMe
-  running quietly in the tray instead of exiting. The receiver has no
+- **Short settings** — PC name, iPhone sound, Start with Windows, and the
+  optional **4-digit code** (generated with `crypto/rand`) are on top. Changes
+  save as you make them. **Advanced** holds quality (Auto / 720p / 1080p / 4K),
+  frame rate, HEVC, receiving on launch, letting a new iPhone take over, the
+  idle timer, theme, capture folders, and logging. This native preview uses
+  software video decoding, not GPU decoding.
+- **System tray integration** — the right-click menu starts with the current
+  status, then offers Show screen (while mirroring), start/stop, **Cast this PC
+  to a TV…** (or **Stop casting**), Settings, and Quit. Closing the panel keeps
+  MirrorMe running quietly in the tray instead of exiting. The receiver has no
   separate tray icon or control window. Opening MirrorMe again brings up
-  the existing window instead of creating a second app and tray icon.
+  the existing panel instead of creating a second app and tray icon.
 - **Bounded startup** — the app reports ready only after receiver
   initialization succeeds. Startup can be cancelled, and a receiver that
   does not become ready within 20 seconds is stopped with an explanation.
@@ -238,40 +231,40 @@ that release gate can approve a package.
 
 ## Using MirrorMe
 
-1. Launch `MirrorMe.exe`. On first run, choose the name this PC should
-   show on your iPhone and select **Continue**.
-   The current source build starts its built-in receiver directly.
+1. Launch `MirrorMe.exe`. On first run, a small welcome opens next to the
+   clock with this PC's name. Select the pencil to rename it.
+   Receiving starts right away.
 2. Allow MirrorMe through Windows Firewall on your trusted private network
    if Windows prompts. Do not disable the firewall. The Microsoft Store
    version adds its own firewall rules, so it does not prompt.
 3. When the PC is ready, open **Control Center** on your iPhone and tap
    **Screen Mirroring**. Choose this PC's name. On an iPhone with a Home
    button, swipe up from the bottom to open Control Center.
-4. Select **Done** to finish the welcome. The **How to connect** guide
-   remains available from Mirror and Help & about.
+4. Select **Got it** to put the welcome away. Click the tray icon any time
+   to see the PC name and status again.
 5. When the receiver reports mirroring, use **Show screen** to bring the
-   separate video window forward, or **Stop mirroring** to end the session.
+   separate video window forward, or **Stop** to end the session.
 
 After setup, MirrorMe starts receiving automatically unless you disable
-that option. If receiving is stopped, select **Start receiving** on Mirror.
+that option. If receiving is stopped, select **Start receiving** in the panel.
 
-Closing the MirrorMe window doesn't quit it — it keeps running in the system
-tray so mirroring isn't interrupted. Right-click the tray icon to show the
-window, start/stop mirroring, jump to Settings or About, or quit for good.
+Closing the panel doesn't quit MirrorMe — it keeps running in the system
+tray so mirroring isn't interrupted. Right-click the tray icon to start or
+stop, cast, open Settings, or quit for good.
 
 ### Cast your Windows desktop
 
-1. Open **Cast desktop**. MirrorMe searches for AirPlay devices; **Refresh**
-   repeats discovery. Wake the TV and keep both devices on the same network.
-2. Select a screen-capable target, then choose **Share primary display**.
+1. Right-click the tray icon and choose **Cast this PC to a TV…**. MirrorMe
+   searches for AirPlay devices; **Search again** repeats discovery. Wake the TV and keep both devices on the same network.
+2. Select a TV, then choose **Start casting**.
    Discovery and selection alone never capture your screen. The entire primary
    display, including notifications, will be visible to anyone watching the TV.
 3. If asked, enter the four-digit code displayed on the TV and choose
-   **Pair and share**. Pairing is saved securely for your Windows account.
-4. Choose **Stop sharing**, use **Stop sharing desktop** in the tray, or Quit
-   to end capture. Closing the window continues sharing in the tray. Sharing
+   **Pair**. Pairing is saved securely for your Windows account.
+4. Choose **Stop casting**, use **Stop casting** in the tray menu or the
+   panel, or Quit to end capture. Closing the window continues sharing. Sharing
    never starts on launch or automatically reconnects after a failure.
-   After **Stop sharing**, targets refresh automatically; your selected TV stays
+   After **Stop casting**, targets refresh automatically; your selected TV stays
    selected if it is still available. Cancelling a search or quitting does not
    start another scan.
 
@@ -294,32 +287,26 @@ TV and third-party receiver compatibility can still vary.
 
 | Section | Setting | What it does |
 |---|---|---|
-| Connection | PC name | The name shown in your iPhone's Screen Mirroring list. |
-| Connection | Require a pairing code | Requests a random four-digit code when a device pairs. |
-| Connection, advanced | Let another iPhone take over | A new connection replaces the current session. |
-| Connection, advanced | Disconnect an inactive session | Releases the connection after a chosen period of inactivity. |
-| Picture & sound | Maximum resolution | The requested quality limit: Automatic, 720p, 1080p, or 4K. |
-| Picture & sound | Maximum frame rate | The requested frame-rate limit, not a live measurement. |
-| Picture & sound | Play iPhone audio | Uses the PC's speakers for mirrored sound. |
-| Picture & sound, advanced | Windows video decoder | The current native preview uses software decoding. |
-| Picture & sound, advanced | Allow HEVC video | Enables H.265 for compatible devices. |
-| App | Theme | Light, dark, or follow Windows; preview before saving. |
-| App | Keep MirrorMe on top | Keeps the control window above other apps. |
-| App | Start receiving automatically | Makes the PC available when MirrorMe opens after setup. |
-| App | Open in the system tray | Keeps the control window hidden on launch. |
-| App, Windows startup | Launch when I sign in | Starts MirrorMe in the tray when you sign in to Windows. |
+| Main | PC name | The name shown in your iPhone's Screen Mirroring list. |
+| Main | Play iPhone sound | Uses the PC's speakers for mirrored sound. |
+| Main | Start with Windows | Starts MirrorMe in the tray when you sign in to Windows. |
+| Main | Ask for a code | Requests a random four-digit code when a device pairs. |
+| Advanced | Quality | The requested quality limit: Auto, 720p, 1080p, or 4K. |
+| Advanced | Frame rate | The requested frame-rate limit, not a live measurement. |
+| Advanced | Allow HEVC video | Enables H.265 for compatible devices. |
+| Advanced | Receive when MirrorMe opens | Makes the PC available as soon as MirrorMe starts. |
+| Advanced | Let another iPhone take over | A new connection replaces the current session. |
+| Advanced | Disconnect when idle | Releases the connection after a chosen period of inactivity. |
+| Advanced | Theme | Light, dark, or follow Windows. |
+| Advanced | Screenshots / Recordings | Folders for captures from the mirror window. |
+| Advanced | Detailed logs | Writes troubleshooting logs. No screen content is saved. |
 
-Settings are staged as a draft — edit as many fields as you like, then
-**Save changes** to apply and persist them, or **Revert** to discard your changes.
-Changes that affect an active mirroring session (like resolution) restart
-the engine automatically; app-behavior changes never interrupt mirroring.
-Leaving Settings with edits opens a save/discard confirmation. Generating
-a new pairing code does not discard other unsaved changes.
+Settings save as soon as you change them. Changes that affect an active
+mirroring session (like quality) restart the engine automatically;
+app-behavior changes never interrupt mirroring.
 
-Use **Ctrl+,** for Settings, **Ctrl+S** to save, **F1** for the connection
-guide, and **Esc** to close a dialog. Arrow keys move between settings
-categories. Receiver updates do not interrupt editing, and the session
-timer updates without rebuilding the page.
+Use **Ctrl+,** for Settings. **Esc** cancels a rename, goes back from Settings
+or the cast window, or hides the panel.
 
 ### Troubleshooting logs
 
@@ -529,8 +516,7 @@ and broad device reliability are not established by generated-frame checks.
   do not disable the firewall.
 - **Video is choppy or audio is out of sync.** Try lowering the resolution
   or frame rate in Settings, or move closer to your Wi-Fi router.
-- **Where are my settings stored?** `%APPDATA%\MirrorMe\settings.json` —
-  Help & about has **Copy path** and **Open folder** under Settings & support files.
+- **Where are my settings stored?** `%APPDATA%\MirrorMe\settings.json`.
 
 ## License
 
