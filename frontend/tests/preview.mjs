@@ -3,6 +3,7 @@
 import { settingsFixture, snapshotFixture, castSnapshotFixture } from './fixtures.mjs';
 
 const params = new URLSearchParams(location.search);
+if (params.get('frame') === '1') document.body.classList.add('preview-frame');
 let settings = {
   ...settingsFixture,
   firstRun: params.get('onboarding') === '1',

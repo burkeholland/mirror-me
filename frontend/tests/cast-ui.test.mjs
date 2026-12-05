@@ -10,7 +10,7 @@ const vite = await createServer({
   server: { middlewareMode: true, watch: null, hmr: false },
 });
 const {
-  state, receiveCastEvent, navigate, selectCastTarget, startDesktopCast, stopDesktopCast,
+  state, load, receiveCastEvent, navigate, selectCastTarget, startDesktopCast, stopDesktopCast,
   submitCastPIN, discoverCastTargets, forgetCastTarget, receiveEngineEvent,
 } = await vite.ssrLoadModule('/src/state.js');
 const { renderApp, currentView } = await vite.ssrLoadModule('/src/render.js');
@@ -29,6 +29,11 @@ beforeEach(() => {
   });
   globalThis.window = { go: { main: { App: {
     GetCastStatus: async () => ({ ...state.cast }),
+    GetSettings: async () => ({ ...settingsFixture }),
+    GetStatus: async () => ({ status: 'advertising' }),
+    GetVersion: async () => 'test',
+    GetSettingsFolder: async () => '',
+    GetLogsFolder: async () => '',
     DiscoverCastTargets: async () => { calls.push(['discover']); },
     StartDesktopCast: async id => { calls.push(['start', id]); },
     StopDesktopCast: async () => { calls.push(['stop']); },
@@ -46,10 +51,16 @@ function button(action) {
   return html().match(new RegExp(`<button\\b[^>]*data-action="${action}"[^>]*>[\\s\\S]*?<\\/button>`))?.[0];
 }
 
-test('casting is a separate route and does not require the first-run intro', () => {
+test('casting is a panel tab with the shared header and footer, even on first run', () => {
   state.settings.firstRun = true;
   assert.equal(currentView(), 'cast');
-  assert.match(html(), /Pick a TV/);
+  assert.match(html(), /AirPlay targets/);
+  assert.match(html(), /titlebar-title">MirrorMe/);
+  assert.match(button('nav-panel'), /aria-pressed="false"[\s\S]*Mirror iPhone/);
+  assert.match(button('nav-cast'), /aria-pressed="true"[\s\S]*Cast desktop/);
+  assert.ok(button('nav-settings'));
+  assert.ok(button('quit'));
+  assert.doesNotMatch(html(), /caption-back/);
   assert.doesNotMatch(html(), /id="rename-form"|data-action="dismiss-first-run"/);
   assert.equal(state.status.status, 'advertising');
 });
@@ -62,7 +73,9 @@ test('discovery and target selection do not capture; sharing is explicit', async
   assert.equal(calls.length, 1);
   assert.doesNotMatch(button('cast-start'), /\bdisabled\b/);
   assert.match(html(), /class="target is-selected"[^>]*data-target-id="AABBCCDDEEFF"[^>]*aria-pressed="true"/);
-  assert.match(html(), /Everyone can see your whole screen/);
+  assert.match(html(), /Your whole screen, notifications included, will show on the TV/);
+  assert.match(button('cast-start'), /Share primary display/);
+  assert.match(html(), /target-model">AppleTV11,1/);
   await startDesktopCast(noop);
   assert.deepEqual(calls.at(-1), ['start', 'AABBCCDDEEFF']);
 });
@@ -123,7 +136,10 @@ test('streaming is announced across routes without rebuilding settings', () => {
   assert.deepEqual(renders, [{ castOnly: true }]);
   assert.equal(state.draft.deviceName, 'Unsaved PC name');
   state.route = 'cast';
-  assert.match(html(), /Showing your whole screen/);
+  assert.match(html(), /data-cast-status[\s\S]*Sharing/);
+  assert.match(html(), /Sharing your screen to/);
+  assert.match(html(), /AppleTV11,1 &middot; 30 fps &middot; No audio/);
+  assert.match(button('cast-stop'), /Stop sharing/);
   state.route = 'panel';
   assert.match(html(), /Casting to Living Room TV/);
   assert.doesNotMatch(button('cast-stop'), /\bdisabled\b/);
@@ -171,6 +187,25 @@ test('navigation never starts or stops desktop capture', () => {
   navigate('cast', noop);
   assert.deepEqual(calls, []);
   assert.equal(state.cast.status, 'streaming');
+});
+
+test('opening during a cast selects the Cast tab without starting capture', async () => {
+  for (const status of ['connecting', 'pairing', 'streaming', 'stopping']) {
+    state.route = 'panel';
+    state.cast = castSnapshotFixture(status, state.cast.revision + 1);
+    await load(noop);
+    assert.equal(state.route, 'cast', status);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('Mirror iPhone remains selectable during sharing without stopping it', async () => {
+  state.cast = castSnapshotFixture('streaming', 1);
+  await navigate('panel', noop);
+  assert.equal(currentView(), 'panel');
+  assert.match(button('nav-panel'), /aria-pressed="true"/);
+  assert.equal(state.cast.status, 'streaming');
+  assert.deepEqual(calls, []);
 });
 
 test('forgetting pairing calls only the selected target identity', async () => {

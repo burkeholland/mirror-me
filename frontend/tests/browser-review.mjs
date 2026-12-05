@@ -60,7 +60,7 @@ try {
       port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0];
       return Boolean(port);
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (!['ENOENT', 'EBUSY'].includes(error.code)) throw error;
       return false;
     }
   }, 'start the isolated Edge profile');
@@ -112,7 +112,7 @@ try {
     return response.result.value;
   };
   let navigation = 0;
-  const open = async (query, width = 380, height = 520) => {
+  const open = async (query, width = 380, height = 520, expectedRoute) => {
     errors.length = 0;
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     const params = new URLSearchParams(query);
@@ -124,7 +124,7 @@ try {
     await evaluate('document.fonts.ready.then(() => true)');
     const expectedStatus = params.get('state') || 'advertising';
     assert.equal(await evaluate('window.__mirrorMePreview.state.status.status'), expectedStatus, 'the requested receiver state must be on screen');
-    assert.equal(await evaluate('window.__mirrorMePreview.state.route'), params.get('route') || 'panel', 'the requested route must be on screen');
+    assert.equal(await evaluate('window.__mirrorMePreview.state.route'), expectedRoute || params.get('route') || 'panel', 'the expected route must be on screen');
   };
   const screenshot = async name => {
     await until(() => evaluate(`document.getAnimations().every(animation =>
@@ -224,15 +224,20 @@ try {
   assert.match(await text(), /not affiliated with or endorsed by Apple Inc\./);
   assert.equal(await evaluate("document.body.textContent.includes('GStreamer')"), false);
 
-  for (const [name, query] of [
+  for (const [name, query, expectedRoute] of [
     ['long-name', `name=${'A long PC name '.repeat(4)}`],
     ['long-name-intro', `onboarding=1&name=${'A long PC name '.repeat(4)}`],
     ['slow', 'state=connecting&slow=1'],
-    ['casting-banner', 'state=mirroring&cast=streaming'],
+    ['casting-banner', 'state=mirroring&cast=streaming', 'cast'],
     ['cast-pairing', 'route=cast&cast=pairing'],
     ['cast-streaming', 'route=cast&cast=streaming'],
   ]) {
-    await open(query);
+    await open(query, 380, 520, expectedRoute);
+    if (name === 'casting-banner') {
+      await click('#nav-panel');
+      assert.equal(await evaluate('window.__mirrorMePreview.state.route'), 'panel');
+      assert.equal(await evaluate('window.__mirrorMePreview.state.cast.status'), 'streaming');
+    }
     await check(name);
   }
   await open('state=connecting&slow=1&theme=dark');

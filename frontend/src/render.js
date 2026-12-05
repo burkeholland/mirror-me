@@ -45,8 +45,9 @@ export function renderApp(app) {
 
   app.innerHTML = `<div class="app-window" data-view="${view}">
     ${renderTitlebar(view)}
+    ${['panel', 'cast', 'intro'].includes(view) ? renderModeToggle(view) : ''}
     <main class="shell" id="main-content" data-page-key="${view}">${renderPage(view)}</main>
-    ${view === 'panel' ? renderPanelFooter() : ''}
+    ${view === 'panel' || view === 'cast' ? renderPanelFooter() : ''}
   </div><div class="toast-stack" id="toast-stack" aria-live="polite" aria-relevant="additions"></div>`;
 
   const shell = app.querySelector('.shell');
@@ -71,17 +72,28 @@ export function currentView() {
 }
 
 function renderTitlebar(view) {
-  const back = view === 'cast' || view === 'settings';
-  const title = { cast: 'Cast this PC', settings: 'Settings' }[view] || 'MirrorMe';
+  const back = view === 'settings';
+  const title = back ? 'Settings' : 'MirrorMe';
   const meta = statusMeta(state.status.status);
+  const casting = view === 'cast';
+  const castLabel = !state.cast.available || state.castError || state.cast.lastError ? 'Problem'
+    : ({ discovering: 'Searching', connecting: 'Connecting', pairing: 'Code needed', streaming: 'Sharing', stopping: 'Stopping', error: 'Problem' }[state.cast.status] || 'Ready');
+  const castTone = castLabel === 'Problem' ? 'danger' : CAST_ACTIVE.includes(state.cast.status) ? 'info' : 'success';
   return `<header class="titlebar">
     ${back ? `<button class="caption-button caption-back" id="window-back" data-action="nav-panel" aria-label="Back" title="Back">${icon('arrow-left')}</button>`
       : `<div class="brand-mark" aria-hidden="true">${brandMark}</div>`}
     <span class="titlebar-title">${title}</span>
-    ${view === 'panel' ? `<span class="status-pill" role="status" data-receiver-tone="${meta.tone}">
-      <span class="status-dot" aria-hidden="true"></span><span data-receiver-label>${receiverLabel()}</span></span>` : ''}
+    ${view === 'panel' || casting ? `<span class="status-pill" role="status" ${casting ? 'data-cast-status' : 'data-receiver-status'} data-receiver-tone="${casting ? castTone : meta.tone}">
+      <span class="status-dot" aria-hidden="true"></span><span ${casting ? '' : 'data-receiver-label'}>${casting ? castLabel : receiverLabel()}</span></span>` : ''}
     <button class="caption-button caption-close" id="window-hide" data-waction="hide" aria-label="Close" title="Close (MirrorMe keeps running by the clock)">${icon('close')}</button>
   </header>`;
+}
+
+function renderModeToggle(view) {
+  return `<nav class="mode-toggle" aria-label="Screen sharing mode">
+    <button type="button" id="nav-panel" data-action="nav-panel" aria-pressed="${view !== 'cast'}">Mirror iPhone</button>
+    <button type="button" id="nav-cast" data-action="nav-cast" aria-pressed="${view === 'cast'}">Cast desktop</button>
+  </nav>`;
 }
 
 function renderPage(view) {
@@ -230,32 +242,33 @@ function renderCast() {
   if (CAST_ACTIVE.includes(cast.status)) {
     const name = escHtml(cast.target?.name || 'your TV');
     const pairing = cast.status === 'pairing';
-    return `<div class="page cast-page">${errorBlock}
-      <span class="status-pill" data-receiver-tone="${cast.status === 'streaming' ? 'success' : 'info'}"><span class="status-dot" aria-hidden="true"></span>
-        ${{ connecting: 'Connecting', pairing: 'Code needed', streaming: 'Casting', stopping: 'Stopping' }[cast.status]}</span>
+    return `<div class="page cast-page">${errorBlock}<section class="cast-sharing">
+      <p class="kicker">${cast.status === 'streaming' ? 'Sharing your screen to' : pairing ? 'Code needed for' : cast.status === 'stopping' ? 'Stopping sharing to' : 'Connecting to'}</p>
       <h1 id="page-title" tabindex="-1" class="cast-target-name">${name}</h1>
-      <p class="hint">${cast.status === 'streaming' ? 'Showing your whole screen' : pairing ? 'Enter the code shown on your TV.' : cast.status === 'stopping' ? 'Stopping.' : 'Connecting. Allow it on your TV if asked.'}</p>
+      <p class="hint">${cast.status === 'streaming' ? `${escHtml(cast.target?.model || 'AirPlay display')} &middot; 30 fps &middot; No audio`
+        : pairing ? 'Enter the code shown on your TV.' : cast.status === 'stopping' ? 'Stopping.' : 'Allow it on your TV if asked.'}</p>
       ${pairing ? `<form id="cast-pair-form" class="pair-form"><label for="cast-pin" class="sr-only">Code shown on your TV</label>
         <input class="input" id="cast-pin" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="0000"
           autocomplete="off" spellcheck="false" value="${escAttr(state.castPin)}" required ${state.castAction ? 'disabled' : ''}>
         <button class="btn btn-primary" type="submit" id="cast-pair-submit" ${state.castAction ? 'disabled' : ''}>Pair</button></form>` : ''}
-      <div class="page-end">${button('cast-stop', cast.status === 'streaming' ? 'Stop casting' : 'Cancel', { wide: true, disabled: state.castAction === 'stop' || cast.status === 'stopping' })}</div>
+      <div class="cast-stop">${button('cast-stop', cast.status === 'streaming' ? 'Stop sharing' : 'Cancel', { icon: 'square', disabled: state.castAction === 'stop' || cast.status === 'stopping' })}</div>
+      </section>
     </div>`;
   }
   const list = scanning && !targets.length ? `<p class="hint" role="status">${icon('loader', 'spin')}Looking for TVs</p>`
     : targets.length ? `<div class="target-list" role="list">${targets.map((target, index) => `<button type="button" role="listitem"
         class="target${target.id === state.castSelected ? ' is-selected' : ''}" id="cast-target-${index}" data-action="cast-select"
         data-target-id="${escAttr(target.id)}" aria-pressed="${target.id === state.castSelected}" ${blocked ? 'disabled' : ''}>
-        ${icon('tv')}<span class="target-name">${escHtml(target.name)}</span>
+        ${icon('tv')}<span class="target-name"><span>${escHtml(target.name)}</span><span class="target-model">${escHtml(target.model || 'AirPlay display')}</span></span>
         ${target.id === state.castSelected ? icon('check', 'target-check') : ''}</button>`).join('')}</div>`
     : `<p class="hint" role="status">No TVs found. Turn on your Apple TV and make sure it's on the same Wi-Fi.</p>`;
   return `<div class="page cast-page">${errorBlock}
-    <h1 id="page-title" tabindex="-1" class="sr-only">Cast this PC</h1>
-    <p class="lead">Pick a TV. Everyone can see your whole screen.</p>
+    <div class="cast-heading"><h1 id="page-title" tabindex="-1">AirPlay targets</h1>
+      ${button('cast-discover', scanning ? 'Searching' : 'Refresh', { quiet: true, small: true, icon: scanning ? 'loader' : 'refresh', spin: scanning, disabled: blocked })}</div>
     ${list}
-    <div class="cast-tools">${button('cast-discover', scanning ? 'Searching' : 'Search again', { quiet: true, small: true, icon: scanning ? 'loader' : 'refresh', spin: scanning, disabled: blocked })}
-      ${selected && error ? button('cast-forget', 'Forget pairing', { quiet: true, small: true, disabled: blocked }) : ''}</div>
-    <div class="page-end">${button('cast-start', 'Start casting', { primary: true, wide: true, disabled: !selected || blocked })}</div>
+    ${selected && error ? `<div class="cast-tools">${button('cast-forget', 'Forget pairing', { quiet: true, small: true, disabled: blocked })}</div>` : ''}
+    <div class="page-end">${button('cast-start', 'Share primary display', { primary: true, wide: true, icon: 'monitor', disabled: !selected || blocked })}
+      <p class="cast-privacy">${icon('shield')}<span>Your whole screen, notifications included, will show on the TV.</span></p></div>
   </div>`;
 }
 
@@ -355,7 +368,7 @@ export function refreshFieldError(app) {
 export function refreshReceiverStatus(app) {
   const label = app.querySelector('[data-receiver-label]');
   if (label) label.textContent = receiverLabel();
-  const pill = app.querySelector('.titlebar [data-receiver-tone]');
+  const pill = app.querySelector('.titlebar [data-receiver-status]');
   if (pill) pill.dataset.receiverTone = statusMeta(state.status.status).tone;
   const warning = app.querySelector('[data-log-warning]');
   if (warning) {

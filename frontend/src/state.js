@@ -119,6 +119,7 @@ export async function load(render) {
     state.settingsFolder = settingsFolder;
     state.logsFolder = logsFolder;
     acceptCastSnapshot(cast);
+    if (state.route === 'panel' && castIsActive()) state.route = 'cast';
     state.error = state.settings.loadError || '';
   } catch (error) {
     state.error = friendlyErrorMessage(error);
@@ -136,6 +137,10 @@ function acceptCastSnapshot(snapshot) {
   state.cast = snapshot;
   if (snapshot.status !== 'discovering'
     && !snapshot.targets.some(target => target.id === state.castSelected && target.canMirror)) state.castSelected = '';
+}
+
+function castIsActive() {
+  return ['connecting', 'pairing', 'streaming', 'stopping'].includes(state.cast.status);
 }
 
 export function receiveCastEvent(snapshot, render) {

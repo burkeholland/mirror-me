@@ -513,11 +513,11 @@ test('pause updates status indicators without disturbing edited settings', () =>
   assert.equal(state.draft.deviceName, 'An unsaved name');
   const elements = {
     '[data-receiver-label]': {},
-    '.titlebar [data-receiver-tone]': { dataset: {} },
+    '.titlebar [data-receiver-status]': { dataset: {} },
   };
   refreshReceiverStatus({ querySelector: selector => elements[selector] });
   assert.equal(elements['[data-receiver-label]'].textContent, 'Paused');
-  assert.equal(elements['.titlebar [data-receiver-tone]'].dataset.receiverTone, 'neutral');
+  assert.equal(elements['.titlebar [data-receiver-status]'].dataset.receiverTone, 'neutral');
 });
 
 test('background settings updates preserve only edited fields', () => {
@@ -638,6 +638,15 @@ test('Ctrl+, opens Settings and Escape backs out one step at a time', () => {
   assert.equal(hides, 0);
   press({ key: 'Escape' });
   assert.equal(hides, 1);
+});
+
+test('Escape hides the Cast tab without stopping sharing or changing tabs', () => {
+  state.route = 'cast';
+  state.cast = castSnapshotFixture('streaming');
+  shortcuts()({ key: 'Escape' });
+  assert.equal(hides, 1);
+  assert.equal(state.route, 'cast');
+  assert.equal(state.cast.status, 'streaming');
 });
 
 test('Escape cancels a rename without saving it or hiding the window', () => {

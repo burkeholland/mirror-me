@@ -91,7 +91,7 @@ export function bindShortcuts(target, render) {
     if (event.key === 'Escape') {
       event.preventDefault();
       if (state.renaming) cancelRename(render);
-      else if (state.route !== 'panel') navigate('panel', render);
+      else if (state.route === 'settings') navigate('panel', render);
       else hideWindow();
       return;
     }
