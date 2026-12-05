@@ -1,7 +1,7 @@
 # MirrorMe
 
 An open-source Windows preview for receiving your iPhone's screen over
-AirPlay, with a **Cast this PC to a TV** window for sending your Windows
+AirPlay, with a **Cast desktop** tab for sending your Windows
 primary display to an Apple TV or another screen-capable AirPlay target.
 No cable, Apple account, or companion iPhone app is required.
 
@@ -25,7 +25,7 @@ for receiving still remains open.
 
 ![MirrorMe discovering AirPlay targets for desktop casting](store-assets/screenshots/desktop-casting-discovery.png)
 
-The current **0.2.9 source build** has a built-in receiver. It uses Windows
+The current **0.2.10 source build** has a built-in receiver. It uses Windows
 media and discovery APIs and statically linked protocol/audio libraries:
 no UxPlay executable, GStreamer bundle, Bonjour installation, or receiver
 download is needed. It is not a clean-room AirPlay implementation.
@@ -40,7 +40,7 @@ The old external-receiver preview remains retired.
 
 ## Features in the current source build
 
-- **Cast this PC to a TV** — open it from the tray menu, pick an AirPlay
+- **Cast desktop** — click the tray icon and choose **Cast desktop**, pick an AirPlay
   target, and explicitly share your primary Windows screen. Apple TV PIN pairing is
   supported, with credentials encrypted for your Windows account. Sharing has
   its own status, cancellation, and tray Stop action, independent of receiving.
@@ -254,17 +254,19 @@ stop, cast, open Settings, or quit for good.
 
 ### Cast your Windows desktop
 
-1. Right-click the tray icon and choose **Cast this PC to a TV…**. MirrorMe
-   searches for AirPlay devices; **Search again** repeats discovery. Wake the TV and keep both devices on the same network.
-2. Select a TV, then choose **Start casting**.
+1. Click the tray icon and choose **Cast desktop**. The tray menu's
+   **Cast this PC to a TV…** item opens the same tab. MirrorMe searches for
+   AirPlay devices; **Refresh** repeats discovery. Wake the TV and keep both devices on the same network.
+2. Select a TV, then choose **Share primary display**.
    Discovery and selection alone never capture your screen. The entire primary
    display, including notifications, will be visible to anyone watching the TV.
 3. If asked, enter the four-digit code displayed on the TV and choose
    **Pair**. Pairing is saved securely for your Windows account.
-4. Choose **Stop casting**, use **Stop casting** in the tray menu or the
-   panel, or Quit to end capture. Closing the window continues sharing. Sharing
+4. Choose **Stop sharing**, use **Stop casting** in the tray menu,
+   or Quit to end capture. Closing the panel continues sharing. Reopening it
+   during a cast selects **Cast desktop**. Sharing
    never starts on launch or automatically reconnects after a failure.
-   After **Stop casting**, targets refresh automatically; your selected TV stays
+   After **Stop sharing**, targets refresh automatically; your selected TV stays
    selected if it is still available. Cancelling a search or quitting does not
    start another scan.
 
@@ -306,7 +308,7 @@ mirroring session (like quality) restart the engine automatically;
 app-behavior changes never interrupt mirroring.
 
 Use **Ctrl+,** for Settings. **Esc** cancels a rename, goes back from Settings
-or the cast window, or hides the panel.
+or hides the panel, including its Cast desktop tab.
 
 ### Troubleshooting logs
 

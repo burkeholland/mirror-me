@@ -409,12 +409,21 @@ func (a *App) ShowWindow() {
 }
 
 // ShowPanel opens the small status window next to the tray icon.
-func (a *App) ShowPanel() { a.showRoute("panel") }
+func (a *App) ShowPanel() { a.showRoute(a.panelRoute()) }
+
+func (a *App) panelRoute() string {
+	switch a.GetCastStatus().Status {
+	case "connecting", "pairing", "streaming", "stopping":
+		return "cast"
+	default:
+		return "panel"
+	}
+}
 
 // ShowSettingsPage opens the window on Settings.
 func (a *App) ShowSettingsPage() { a.showRoute("settings") }
 
-// ShowCastPage opens the window on "Cast this PC".
+// ShowCastPage opens the tray panel on the Cast desktop tab.
 func (a *App) ShowCastPage() { a.showRoute("cast") }
 
 func (a *App) showRoute(route string) {

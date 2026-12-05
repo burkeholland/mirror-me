@@ -63,3 +63,19 @@ func TestTrayDesktopStopIsIndependentOfReceiving(t *testing.T) {
 		}
 	}
 }
+
+func TestPanelOpensOnCastingOnlyWhileActive(t *testing.T) {
+	sender := testDesktopSender()
+	app := &App{sender: sender}
+	for _, status := range []string{"connecting", "pairing", "streaming", "stopping", "discovering", "ready", "stopped", "error"} {
+		sender.snapshot.Status = status
+		want := "panel"
+		switch status {
+		case "connecting", "pairing", "streaming", "stopping":
+			want = "cast"
+		}
+		if got := app.panelRoute(); got != want {
+			t.Fatalf("%s opened %s, want %s", status, got, want)
+		}
+	}
+}
